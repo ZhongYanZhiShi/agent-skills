@@ -100,6 +100,13 @@ Date ranges are inclusive. Work windows are half-open, ordered, non-overlapping,
 and cannot cross midnight. `workdays` overrides weekends; `holidays` overrides
 weekdays, and the sets cannot overlap.
 
+Schedule author and committer times independently. For each field, take the
+earliest eligible instant at or after its original time and at least one second
+after the previous selected commit's corresponding field, comparing in UTC.
+Test workdays and windows in the rules timezone. When clocks jump forward, use
+the remaining part of a window, then later windows that day, then the next
+eligible workday. When clocks go back, both occurrences of a window count.
+
 For an explicit date scope, `calendar_years` must list the years whose complete
 official holiday and makeup-workday data has been loaded, even when a year has
 no exceptions. The JSON above illustrates structure, not a complete calendar.
@@ -121,6 +128,7 @@ Do not flatten merges without a separate explicit request.
 
 ```bash
 python3 <skill-directory>/scripts/rewrite_commit_times.py --self-test
+python3 -B <skill-directory>/tests/test_work_windows.py
 
 python3 <skill-directory>/scripts/rewrite_commit_times.py \
   --repo <repo> \
@@ -149,6 +157,12 @@ worktree. Each successful run returns its own TSV path in `map`, even when two
 runs produce the same tip. The default is a new file in the system temporary
 directory. For long-term retention, pass `--map <archive-path>`. An existing
 path stops the run before the ref update and preserves the existing file.
+
+Each field keeps its original offset when its UTC instant stays the same,
+including when a changed parent requires a new commit. A moved field uses the
+rules timezone's offset at its new instant. Reuse the original commit when
+the parent and both instants match. The TSV fields `author_after` and
+`committer_after` contain the times and offsets read back from the result commit.
 
 If Git rejects the update because the target moved, report Git's reason. The
 script removes only this run's TSV and leaves the branch at its current tip.

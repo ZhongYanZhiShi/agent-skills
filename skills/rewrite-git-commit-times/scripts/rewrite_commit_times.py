@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from itertools import pairwise
 from pathlib import Path
 from typing import TextIO
@@ -67,40 +67,41 @@ class Rules:
         )
 
     def move_forward(self, value: datetime) -> datetime:
-        candidate = value.astimezone(self.timezone)
+        instant = value.astimezone(timezone.utc)
         while True:
-            if self.is_workday(candidate.date()):
-                second = (
-                    candidate.hour * 3600 + candidate.minute * 60 + candidate.second
-                )
+            local = instant.astimezone(self.timezone)
+            second = local.hour * 3600 + local.minute * 60 + local.second
+            boundary = 24 * 3600
+            if self.is_workday(local.date()):
                 for window in self.windows:
-                    if window.start <= second < window.end:
-                        return candidate
                     if second < window.start:
-                        return datetime.combine(
-                            candidate.date(),
-                            time(
-                                window.start // 3600,
-                                (window.start % 3600) // 60,
-                                window.start % 60,
-                            ),
-                            self.timezone,
-                        )
-            candidate = datetime.combine(
-                candidate.date() + timedelta(days=1),
-                time(
-                    self.windows[0].start // 3600,
-                    (self.windows[0].start % 3600) // 60,
-                    self.windows[0].start % 60,
-                ),
-                self.timezone,
-            )
+                        boundary = window.start
+                        break
+                    if second < window.end:
+                        return local
+
+            # The next window or midnight may be preceded by an IANA offset change.
+            # Recheck the local calendar at the first second with the new offset.
+            step = boundary - second
+            next_local = (instant + timedelta(seconds=step)).astimezone(self.timezone)
+            offset = local.utcoffset()
+            if next_local.utcoffset() != offset:
+                low, high = 1, step
+                while low < high:
+                    mid = (low + high) // 2
+                    probe = (instant + timedelta(seconds=mid)).astimezone(self.timezone)
+                    if probe.utcoffset() == offset:
+                        low = mid + 1
+                    else:
+                        high = mid
+                step = low
+            instant += timedelta(seconds=step)
 
     def adjust(self, value: datetime, previous: datetime | None) -> datetime:
         candidate = self.move_forward(value)
-        if previous is not None and candidate <= previous:
-            candidate = self.move_forward(previous + timedelta(seconds=1))
-        return candidate
+        if previous is not None and candidate.timestamp() <= previous.timestamp():
+            candidate = self.move_forward(previous.astimezone(timezone.utc) + timedelta(seconds=1))
+        return value if candidate.timestamp() == value.timestamp() else candidate
 
     def selects(self, commit: Commit) -> bool:
         local_day = commit.committer_date.astimezone(self.timezone).date()
@@ -400,8 +401,8 @@ def calculate_schedule(
         else:
             author = commit.author_date
             committer = commit.committer_date
-        author_changed = author != commit.author_date
-        committer_changed = committer != commit.committer_date
+        author_changed = author.timestamp() != commit.author_date.timestamp()
+        committer_changed = committer.timestamp() != commit.committer_date.timestamp()
         changed_author += author_changed
         changed_committer += committer_changed
         chain_changed = chain_changed or author_changed or committer_changed
@@ -421,8 +422,8 @@ def create_commit(
 ) -> str:
     if (
         source.parent == parent
-        and source.author_date == author
-        and source.committer_date == committer
+        and source.author_date.timestamp() == author.timestamp()
+        and source.committer_date.timestamp() == committer.timestamp()
     ):
         return source.oid
     args = ["commit-tree", source.tree]
@@ -453,7 +454,7 @@ def create_commit(
 def write_map(
     output: TextIO,
     old_target: str,
-    rows: list[tuple[Commit, str, datetime, datetime]],
+    rows: list[tuple[Commit, Commit]],
 ) -> None:
     lines = [
         f"# previous_target={old_target}",
@@ -462,16 +463,16 @@ def write_map(
             "\tcommitter_before\tcommitter_after"
         ),
     ]
-    for source, new_oid, author, committer in rows:
+    for source, result in rows:
         lines.append(
             "\t".join(
                 (
                     source.oid,
-                    new_oid,
+                    result.oid,
                     format_git_date(source.author_date),
-                    format_git_date(author),
+                    format_git_date(result.author_date),
                     format_git_date(source.committer_date),
-                    format_git_date(committer),
+                    format_git_date(result.committer_date),
                 )
             )
         )
@@ -484,7 +485,7 @@ def update_target_with_map(
     old_target: str,
     new_tip: str,
     map_path: Path | None,
-    rows: list[tuple[Commit, str, datetime, datetime]],
+    rows: list[tuple[Commit, Commit]],
 ) -> Path:
     if map_path is None:
         mapping = tempfile.NamedTemporaryFile(
@@ -890,28 +891,28 @@ def main() -> None:
         )
 
     parent = None
-    rows = []
     for source, (author, committer) in zip(commits, schedule, strict=True):
-        new_oid = create_commit(repo, source, parent, author, committer)
-        rows.append((source, new_oid, author, committer))
-        parent = new_oid
+        parent = create_commit(repo, source, parent, author, committer)
 
     new_tip = parent
     assert new_tip is not None
     rebuilt = load_commits(repo, new_tip)
     if len(rebuilt) != len(commits):
         raise RuntimeError("rewritten commit count differs from source")
-    for source, rewritten, (author, committer) in zip(
-        commits, rebuilt, schedule, strict=True
-    ):
+    rows = list(zip(commits, rebuilt, strict=True))
+    for (source, rewritten), (author, committer) in zip(rows, schedule, strict=True):
         if metadata_digest(source) != metadata_digest(rewritten):
             raise RuntimeError(
                 f"non-time metadata changed: {source.oid} -> {rewritten.oid}"
             )
-        if rewritten.author_date != author or rewritten.committer_date != committer:
+        if (
+            format_git_date(rewritten.author_date) != format_git_date(author)
+            or format_git_date(rewritten.committer_date) != format_git_date(committer)
+        ):
             raise RuntimeError(f"rewritten time mismatch: {rewritten.oid}")
         if rules.selects(source) and (
-            not rules.is_allowed(author) or not rules.is_allowed(committer)
+            not rules.is_allowed(rewritten.author_date)
+            or not rules.is_allowed(rewritten.committer_date)
         ):
             raise RuntimeError(f"time remains outside work windows: {rewritten.oid}")
 

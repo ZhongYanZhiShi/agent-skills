@@ -86,6 +86,11 @@ https://sousuo.www.gov.cn/sousuo/search.shtml?code=17da70961a7&searchWord=%E8%8A
 有序、不重叠且不跨午夜的区间。`workdays` 覆盖普通周末，`holidays` 覆盖
 普通工作日，两组日期不能重叠。
 
+作者时间和提交者时间分别排期。按 UTC 取不早于原时刻、且比上一笔已选提交的
+同类时间至少晚一秒的最早合规时刻。工作日和窗口按规则时区判断。时钟向前跳时，
+优先使用窗口剩余的有效时段，再找当天后续窗口，最后顺延到下一个合规工作日。
+时钟回拨时，重复出现的窗口两次都参与排期。
+
 明确日期范围时，`calendar_years` 必须列出已加载完整官方节假日与调休数据的年份，
 即使某年没有例外日期也要列出。上面的 JSON 仅展示结构，不是完整日历。
 缺少此字段的旧版明确范围规则会被拒绝。只有默认“当天”允许在省略 `date_scope`
@@ -103,6 +108,7 @@ Dry-run 和执行模式都会在重建对象前
 
 ```bash
 python3 <skill-directory>/scripts/rewrite_commit_times.py --self-test
+python3 -B <skill-directory>/tests/test_work_windows.py
 
 python3 <skill-directory>/scripts/rewrite_commit_times.py \
   --repo <repo> \
@@ -128,6 +134,10 @@ python3 <skill-directory>/scripts/rewrite_commit_times.py \
 中返回独立的 TSV 路径，即使两次得到相同的目标提交。默认在系统临时目录新建
 文件。需要长期留档时使用 `--map <归档路径>`。路径已存在时，在更新目标引用前
 报错，保留原文件。
+
+按 UTC 判断每个字段是否移动。未移动的字段保留原偏移，即使父提交变化需要重建。
+顺延的字段使用规则时区在新时刻的偏移。父提交和两个时刻都相同时复用原提交。
+TSV 的 `author_after` 和 `committer_after` 填写从结果提交实际读回的时间及偏移。
 
 如果目标分支已变化，Git 拒绝更新，报告 Git 给出的原因。脚本只删除本次新建的
 TSV，分支保留当前位置，可用同一映射路径重试。如果更新结果不明，脚本保留
