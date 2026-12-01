@@ -1,0 +1,12 @@
+{
+  "name": "zhongyanzhishi-agent-skills",
+  "owner": {
+    "name": "ZhongYanZhiShi"
+  },
+  "plugins": [
+    {
+      "name": "codex-collab",
+      "source": "./plugins/codex-collab"
+    }
+  ]
+}

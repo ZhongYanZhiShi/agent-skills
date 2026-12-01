@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codex": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/codex_mcp_bridge.mjs"
+      ]
+    }
+  }
+}

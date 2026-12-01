@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "codex-collab": {
+      "command": "node",
+      "args": [
+        "scripts/codex_mcp_bridge.mjs"
+      ],
+      "cwd": "."
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "codex-collab",
+  "displayName": "Codex Collab",
+  "version": "1.0.0",
+  "description": "Collaborate with local OpenAI Codex CLI via MCP server and skills for delegated coding, debugging, second opinions, and adversarial code review.",
+  "suggestedPrompts": [
+    "Use Codex to review my uncommitted git changes",
+    "Run an adversarial Codex review on this branch against main",
+    "Ask Codex for a second opinion or delegate debugging to Codex"
+  ]
+}

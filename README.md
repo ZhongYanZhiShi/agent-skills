@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-这个仓库用于维护可复用的 Agent 技能。每个技能放在 `skills/<skill-name>/` 目录下，英文版 `SKILL.md` 是必需的运行时说明；面向用户阅读的简体中文版使用 `SKILL.zh-Hans.md`。其他资源只在确有需要时添加，避免重复文档和维护负担。
+这个仓库用于维护可复用的 Agent 技能与插件。独立技能放在 `skills/<skill-name>/` 目录下，英文版 `SKILL.md` 是必需的运行时说明，面向用户阅读的简体中文版使用 `SKILL.zh-Hans.md`；需要与 MCP 服务或脚本打包分发的目录型插件放在 `plugins/<plugin-name>/` 目录下（包含 `plugin.json`）。其他资源只在确有需要时添加，避免重复文档和维护负担。
 
 ## 目录结构
 
@@ -15,6 +15,15 @@ skills/
       openai.yaml
     references/
       ...
+plugins/
+  <plugin-name>/
+    plugin.json
+    mcp_config.json
+    scripts/
+      ...
+    skills/
+      <skill-name>/
+        SKILL.md
 ```
 
 `SKILL.md` 是技能运行时读取的英文主文件，描述触发条件、约束和执行流程。`SKILL.zh-Hans.md` 是供用户查看的简体中文对照版，不参与技能发现。`zh-Hans` 遵循 BCP 47，明确表示简体中文；若以后增加繁体中文版，使用 `SKILL.zh-Hant.md`。`agents/openai.yaml` 提供界面展示名称、简短说明和默认提示词，推荐与两个版本同步维护。`references/` 用于存放按需读取的长参考资料、模板或示例，避免把运行时不一定需要的内容塞进 `SKILL.md`。
@@ -36,6 +45,12 @@ skills/
 | `skills/rewrite-git-commit-times` | 默认整理本地时区当天的 Git 提交时间，并在明确日期范围内结合官方节假日缓存与工作时段安全改写。 |
 | `skills/rust-desktop-test-routing` | 按真实运行时表面路由 Rust 桌面（Tauri、Wry、egui、iced、Slint、GPUI）的测试与验收证据，防止把仅浏览器的检查误报为原生桌面验收。 |
 | `skills/shadcn-guidelines` | 积累并应用可扩展的 shadcn 使用规则，根据项目真实实现和上下文处理组件、交互、布局与样式问题。 |
+
+## 已收录插件
+
+| 插件 | 适用宿主 | 用途 |
+| --- | --- | --- |
+| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code、Codex、OpenCode 2.x、Pi、Antigravity | 通过零依赖本地 MCP 桥接与配套技能（`codex-delegate`、`codex-review`）调用本机 OpenAI Codex CLI，执行编码委托、调试诊断与对抗式代码审查。 |
 
 ## 维护约定
 

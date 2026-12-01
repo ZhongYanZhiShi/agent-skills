@@ -1,2 +1,3 @@
 .DS_Store
 docs/superpowers/
+/plugins/codex-collab/scripts/__pycache__/

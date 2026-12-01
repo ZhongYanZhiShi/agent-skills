@@ -2,11 +2,13 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-This repository maintains reusable Agent skills. Each skill lives under
-`skills/<skill-name>/`. The English `SKILL.md` is the required runtime
-instruction file, while `SKILL.zh-Hans.md` provides a Simplified Chinese
-version for readers. Add other resources only when needed to avoid duplicate
-documentation and maintenance overhead.
+This repository maintains reusable Agent skills and plugins. Standalone skills
+live under `skills/<skill-name>/`, where the English `SKILL.md` is the required
+runtime instruction file and `SKILL.zh-Hans.md` provides a Simplified Chinese
+version for readers. Directory-based plugins that bundle MCP servers, scripts,
+and skills live under `plugins/<plugin-name>/` (with a `plugin.json` manifest).
+Add other resources only when needed to avoid duplicate documentation and
+maintenance overhead.
 
 ## Directory Structure
 
@@ -19,6 +21,15 @@ skills/
       openai.yaml
     references/
       ...
+plugins/
+  <plugin-name>/
+    plugin.json
+    mcp_config.json
+    scripts/
+      ...
+    skills/
+      <skill-name>/
+        SKILL.md
 ```
 
 `SKILL.md` is the primary English file loaded at runtime and describes
@@ -49,6 +60,12 @@ maintainer-facing notes that should not be loaded at runtime.
 | `skills/rewrite-git-commit-times` | Rewrites today's Git commit times by default, using local timezone, working windows, and cached official holiday schedules for explicit date scopes. |
 | `skills/rust-desktop-test-routing` | Routes testing and acceptance evidence for native Rust desktop apps (Tauri, Wry, egui, iced, Slint, GPUI) by the real runtime surface, preventing browser-only checks from being reported as native desktop acceptance. |
 | `skills/shadcn-guidelines` | Applies extensible shadcn usage rules against the project's actual implementation and context across components, interaction, layout, and styling. |
+
+## Included Plugins
+
+| Plugin | Host | Purpose |
+| --- | --- | --- |
+| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code, Codex, OpenCode 2.x, Pi, Antigravity | Bridges to the local OpenAI Codex CLI via a zero-dependency stdio MCP server and bundled skills (`codex-delegate`, `codex-review`) for coding delegation, debugging, and adversarial code review. |
 
 ## Maintenance Conventions
 

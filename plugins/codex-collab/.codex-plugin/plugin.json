@@ -1,0 +1,7 @@
+{
+  "name": "codex-collab",
+  "version": "1.0.0",
+  "description": "Collaborate with local OpenAI Codex CLI via MCP server and skills for delegated coding, debugging, second opinions, and adversarial code review.",
+  "skills": "./skills/",
+  "mcpServers": "./codex.mcp.json"
+}
