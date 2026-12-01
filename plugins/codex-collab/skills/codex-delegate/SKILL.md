@@ -34,13 +34,14 @@ This plugin runs a cross-platform (macOS / Windows / Linux) local stdio MCP brid
 
 - Call `codex` to start a task, passing:
   - `prompt`: clear, self-contained instructions, relevant file paths, and expected output.
-  - `cwd`: active workspace / repository root.
+  - `cwd` selects the working directory. Pass the active project's absolute path, or a path relative to the bridge launch directory. Omitting it uses the bridge launch directory.
   - `model` and `reasoning_effort`: selected per Section 1 above.
-  - `images`: optional array of local image file paths (especially for `gpt-6.1-terra` visual/UI tasks).
+  - `images` accepts local image files for visual tasks. The bridge resolves relative paths against this call's working directory, checks each file, and passes the same absolute path to `-i`.
   - `sandbox`:
     - `"read-only"` for investigation, root-cause analysis, architecture critique, or second opinions (default).
     - `"workspace-write"` only when the user explicitly wants Codex to edit files in the workspace.
-- Call `codex-reply` with the returned `threadId` to send follow-up instructions in the same Codex session (preserving the original model).
+- Call `codex-reply` with the returned `threadId` to continue with the original model. Pass `cwd` again for project-relative images. Omitting it on a follow-up uses the bridge launch directory for that turn.
+- Both tools report an invalid directory's absolute path and the reason before checking images or starting the CLI.
 
 ## 3. Fallback: Local Codex CLI (`codex exec`)
 

@@ -25,7 +25,7 @@ Always honor any `model` or `reasoning_effort` explicitly requested by the user.
 This plugin runs a cross-platform (macOS / Windows / Linux) local MCP bridge via Node.js backed by the local Codex CLI (auto-resolving `CODEX_BIN`, standalone `codex` on `PATH` and standard user directories, and falling back to macOS Codex Desktop's bundled CLI), avoiding terminal sandbox friction.
 
 - **Standard review**: Call `codex-review` with:
-  - `cwd`: target Git repository root (required)
+  - `cwd` is required. Pass the target Git repository directory as an absolute path or relative to the bridge launch directory. A missing directory argument stops the review immediately. An invalid directory reports its absolute path and the reason before the bridge starts the CLI.
   - One scope: `uncommitted: true`, `base: "main"`, or `commit: "<SHA>"`
   - `model: "gpt-6.2-sol"`, `reasoning_effort: "medium"` (or `"high"` for large diffs)
 - **Adversarial / skeptical review**: Call `codex-review` with `model: "gpt-6.2-astra"`, `reasoning_effort: "medium"` (or `"high"`), and a challenge-oriented `prompt` (or call `codex` with `sandbox: "read-only"` and `cwd` set to the repo):

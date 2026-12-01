@@ -13,6 +13,7 @@ import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const IS_WINDOWS = process.platform === "win32";
+const BRIDGE_CWD = process.cwd();
 
 const CODEX_DESKTOP_BIN =
   "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -38,7 +39,10 @@ export const TOOLS = [
         },
         cwd: {
           type: "string",
-          description: "Working directory / repository root for the session.",
+          minLength: 1,
+          description:
+            "Existing working directory. Relative paths start at the bridge launch directory, " +
+            "which is also the default.",
         },
         model: {
           type: "string",
@@ -55,8 +59,8 @@ export const TOOLS = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional local image file paths to attach (-i <FILE>), " +
-            "useful for visual/UI tasks with gpt-6.1-terra.",
+            "Optional local images to attach (-i <FILE>) for visual/UI tasks. " +
+            "Relative paths start at this call's working directory.",
         },
         sandbox: {
           type: "string",
@@ -98,7 +102,10 @@ export const TOOLS = [
         },
         cwd: {
           type: "string",
-          description: "Optional working directory for the resumed session.",
+          minLength: 1,
+          description:
+            "Existing working directory for this turn. Relative paths start at the bridge launch " +
+            "directory, which is also the default. Pass cwd again to use the original project.",
         },
         model: {
           type: "string",
@@ -113,7 +120,7 @@ export const TOOLS = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional local image file paths to attach (-i <FILE>) to this follow-up turn.",
+            "Optional local images to attach (-i <FILE>). Relative paths start at this turn's working directory.",
         },
       },
       required: ["prompt"],
@@ -130,7 +137,10 @@ export const TOOLS = [
       properties: {
         cwd: {
           type: "string",
-          description: "Target Git repository directory.",
+          minLength: 1,
+          description:
+            "Required existing directory of the target Git repository. " +
+            "Relative paths start at the bridge launch directory.",
         },
         uncommitted: {
           type: "boolean",
@@ -413,23 +423,20 @@ function appendImageArgs(cmdArgs, args, cwd) {
     };
   }
   for (const rawPath of images) {
-    let p = expandHome(String(rawPath));
-    if (!path.isAbsolute(p) && cwd) {
-      p = path.join(cwd, p);
-    }
+    const imagePath = path.resolve(cwd, expandHome(String(rawPath)));
     let exists = false;
     try {
-      exists = fs.statSync(p).isFile();
+      exists = fs.statSync(imagePath).isFile();
     } catch {
       exists = false;
     }
     if (!exists) {
       return {
         isError: true,
-        content: [{ type: "text", text: `Image file not found: ${p}` }],
+        content: [{ type: "text", text: `Image file not found: ${imagePath}` }],
       };
     }
-    cmdArgs.push("-i", p);
+    cmdArgs.push("-i", imagePath);
   }
   return null;
 }
@@ -444,7 +451,7 @@ function quoteWinCmdArg(arg) {
 
 function spawnCodexProcess(codexBin, cmdArgs, cwd) {
   const spawnOptions = {
-    cwd: cwd && isDirectory(cwd) ? cwd : undefined,
+    cwd,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   };
@@ -502,13 +509,16 @@ async function checkWindowsSshReviewRunner(codexBin, cwd) {
   });
 }
 
-function isDirectory(dirPath) {
-  if (!dirPath) return false;
-  try {
-    return fs.statSync(dirPath).isDirectory();
-  } catch {
-    return false;
+function resolveWorkingDirectory(rawCwd = BRIDGE_CWD) {
+  if (typeof rawCwd !== "string" || !rawCwd) {
+    throw new Error(`Expected a non-empty path string (base directory: ${BRIDGE_CWD}).`);
   }
+  const cwd = path.resolve(BRIDGE_CWD, expandHome(rawCwd));
+  if (!fs.statSync(cwd).isDirectory()) {
+    throw new Error(`Not a directory: ${cwd}`);
+  }
+  fs.accessSync(cwd, fs.constants.X_OK);
+  return cwd;
 }
 
 function runCodexSubprocess(codexBin, baseArgs, promptStdin, cwd) {
@@ -687,8 +697,19 @@ function runCodexSubprocess(codexBin, baseArgs, promptStdin, cwd) {
 }
 
 async function handleToolCall(name, rawArgs) {
-  const codexBin = resolveCodexBin();
   const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  if (!["codex", "codex-reply", "codex-review"].includes(name)) {
+    return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] };
+  }
+  if (name === "codex-review" && args.cwd === undefined) {
+    return { isError: true, content: [{ type: "text", text: "Missing required parameter: cwd" }] };
+  }
+  let cwd;
+  try {
+    cwd = resolveWorkingDirectory(args.cwd);
+  } catch (err) {
+    return { isError: true, content: [{ type: "text", text: `Invalid cwd: ${err.message}` }] };
+  }
 
   if (name === "codex") {
     const prompt = args.prompt;
@@ -698,17 +719,13 @@ async function handleToolCall(name, rawArgs) {
         content: [{ type: "text", text: "Missing required parameter: prompt" }],
       };
     }
-    const cwd = args.cwd ? expandHome(String(args.cwd)) : "";
     const sandbox = args.sandbox || "read-only";
-    const cmdArgs = ["exec", "--json", "--skip-git-repo-check", "-s", String(sandbox)];
-    if (cwd) {
-      cmdArgs.push("-C", cwd);
-    }
+    const cmdArgs = ["exec", "--json", "--skip-git-repo-check", "-s", String(sandbox), "-C", cwd];
     appendCommonOverrides(cmdArgs, args);
     const imgErr = appendImageArgs(cmdArgs, args, cwd);
     if (imgErr) return imgErr;
     cmdArgs.push("-");
-    return runCodexSubprocess(codexBin, cmdArgs, prompt, cwd);
+    return runCodexSubprocess(resolveCodexBin(), cmdArgs, prompt, cwd);
   }
 
   if (name === "codex-reply") {
@@ -720,68 +737,46 @@ async function handleToolCall(name, rawArgs) {
         content: [{ type: "text", text: "Missing required parameters: threadId and prompt" }],
       };
     }
-    const cwd = args.cwd ? expandHome(String(args.cwd)) : "";
     const cmdArgs = ["exec", "resume", "--json", "--skip-git-repo-check"];
     appendCommonOverrides(cmdArgs, args);
     const imgErr = appendImageArgs(cmdArgs, args, cwd);
     if (imgErr) return imgErr;
     cmdArgs.push(String(threadId), "-");
-    return runCodexSubprocess(codexBin, cmdArgs, prompt, cwd);
+    return runCodexSubprocess(resolveCodexBin(), cmdArgs, prompt, cwd);
   }
 
-  if (name === "codex-review") {
-    const cwd = args.cwd ? expandHome(String(args.cwd)) : "";
-    if (!cwd || !isDirectory(cwd)) {
-      return {
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: `Invalid or missing repository directory cwd: ${JSON.stringify(cwd)}`,
-          },
-        ],
-      };
-    }
-    if (!args.prompt || args.uncommitted || args.base || args.commit) {
-      const failure = await checkWindowsSshReviewRunner(codexBin, cwd);
-      if (failure) return failure;
-    }
-    const cmdArgs = ["exec", "review", "--json"];
-    appendCommonOverrides(cmdArgs, args);
+  const codexBin = resolveCodexBin();
+  if (!args.prompt || args.uncommitted || args.base || args.commit) {
+    const failure = await checkWindowsSshReviewRunner(codexBin, cwd);
+    if (failure) return failure;
+  }
+  const cmdArgs = ["exec", "review", "--json"];
+  appendCommonOverrides(cmdArgs, args);
 
-    let hasScope = false;
-    if (args.uncommitted) {
-      cmdArgs.push("--uncommitted");
-      hasScope = true;
-    }
-    if (args.base) {
-      cmdArgs.push("--base", String(args.base));
-      hasScope = true;
-    }
-    if (args.commit) {
-      cmdArgs.push("--commit", String(args.commit));
-      hasScope = true;
-    }
-    if (args.title) {
-      cmdArgs.push("--title", String(args.title));
-    }
-
-    const prompt = args.prompt;
-    if (!hasScope && !prompt) {
-      cmdArgs.push("--uncommitted");
-    }
-
-    if (prompt) {
-      cmdArgs.push("-");
-      return runCodexSubprocess(codexBin, cmdArgs, prompt, cwd);
-    }
-    return runCodexSubprocess(codexBin, cmdArgs, null, cwd);
+  let hasScope = false;
+  if (args.uncommitted) {
+    cmdArgs.push("--uncommitted");
+    hasScope = true;
+  }
+  if (args.base) {
+    cmdArgs.push("--base", String(args.base));
+    hasScope = true;
+  }
+  if (args.commit) {
+    cmdArgs.push("--commit", String(args.commit));
+    hasScope = true;
+  }
+  if (args.title) {
+    cmdArgs.push("--title", String(args.title));
   }
 
-  return {
-    isError: true,
-    content: [{ type: "text", text: `Unknown tool: ${name}` }],
-  };
+  const prompt = args.prompt;
+  if (!hasScope && !prompt) {
+    cmdArgs.push("--uncommitted");
+  }
+
+  if (prompt) cmdArgs.push("-");
+  return runCodexSubprocess(codexBin, cmdArgs, prompt || null, cwd);
 }
 
 async function dispatchRequest(msg) {
