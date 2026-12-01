@@ -143,9 +143,19 @@ shared repository, signature loss, or any remote publication. Source-ref
 replacement requires a separate workflow; this script always preserves it.
 Never force-push or skip hooks automatically.
 
-`--apply` rebuilds a linear chain, writes a source/result TSV mapping to the
-system temporary directory, verifies it, and atomically updates the target ref.
-It refuses a target checked out in any worktree.
+`--apply` verifies the rebuilt chain, writes its source/result TSV, and
+atomically updates the target ref. It refuses a target checked out in any
+worktree. Each successful run returns its own TSV path in `map`, even when two
+runs produce the same tip. The default is a new file in the system temporary
+directory. For long-term retention, pass `--map <archive-path>`. An existing
+path stops the run before the ref update and preserves the existing file.
+
+If Git rejects the update because the target moved, report Git's reason. The
+script removes only this run's TSV and leaves the branch at its current tip.
+The same mapping path is available for a retry. If the outcome of the update
+is unknown, the script retains the TSV. When it can report a diagnostic, it
+lists the mapping path, target ref, previous tip, and intended new tip.
+Check them before retrying. The retained path still has overwrite protection.
 
 ## Validate
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import TextIO
 from zoneinfo import ZoneInfo
 
 
@@ -450,7 +451,7 @@ def create_commit(
 
 
 def write_map(
-    path: Path,
+    output: TextIO,
     old_target: str,
     rows: list[tuple[Commit, str, datetime, datetime]],
 ) -> None:
@@ -474,10 +475,70 @@ def write_map(
                 )
             )
         )
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    output.write("\n".join(lines) + "\n")
+
+
+def update_target_with_map(
+    repo: Path,
+    target_ref: str,
+    old_target: str,
+    new_tip: str,
+    map_path: Path | None,
+    rows: list[tuple[Commit, str, datetime, datetime]],
+) -> Path:
+    if map_path is None:
+        mapping = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", delete=False,
+            prefix=f"rewrite-git-commit-times-{new_tip[:12]}-", suffix=".tsv",
+        )
+        map_path = Path(mapping.name)
+    else:
+        try:
+            mapping = map_path.open("x", encoding="utf-8")
+        except FileExistsError:
+            raise SystemExit(f"Mapping already exists: {map_path}. Choose another --map path.") from None
+
+    retain_on_error = False
+    identity = os.fstat(mapping.fileno())
+    try:
+        with mapping:
+            write_map(mapping, old_target, rows)
+        retain_on_error = True
+        result = subprocess.run(
+            ["git", "update-ref", "-z", "--stdin", "-m", "rewrite selected commit times into work windows"],
+            cwd=repo, input=f"update {target_ref}\0{new_tip}\0{old_target}\0".encode(),
+            env=os.environ | {"LC_ALL": "C"}, capture_output=True,
+        )
+        if result.returncode:
+            reason = result.stderr.decode(errors="replace").strip()
+            # shortcut: match Git's C-locale lock refusal until all supported versions offer structured rejections.
+            refusal = f"fatal: cannot lock ref '{target_ref}':"
+            fatal = next(
+                (line for line in reversed(reason.splitlines()) if line.startswith("fatal: ")), ""
+            )
+            if result.returncode == 128 and fatal.startswith(refusal):
+                retain_on_error = False
+                raise SystemExit(reason)
+            raise RuntimeError(reason or f"Git exited with status {result.returncode}")
+    except BaseException as error:
+        if retain_on_error:
+            raise SystemExit(
+                f"git update-ref outcome unknown ({error}). Check before retrying.\n"
+                f"map={map_path.absolute()}\ntarget={target_ref}\n"
+                f"previous_target={old_target}\nnew_tip={new_tip}"
+            ) from error
+        try:
+            if os.path.samestat(identity, map_path.lstat()):
+                map_path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+    return map_path
 
 
 def self_test() -> None:
+    from unittest.mock import patch
+
     rules = Rules(
         ZoneInfo("Asia/Shanghai"),
         frozenset({date(2026, 1, 1)}),
@@ -505,7 +566,8 @@ def self_test() -> None:
     with tempfile.TemporaryDirectory(prefix="commit-times-test-") as tmp:
         repo = Path(tmp)
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        env |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
 
         def git(*args: str, input_bytes: bytes | None = None) -> bytes:
             return subprocess.run(
@@ -533,7 +595,13 @@ def self_test() -> None:
         }
         rules_path.write_text(json.dumps(rules_payload))
         command = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo),
-                   "--rules", str(rules_path), "--map", str(repo / "map.tsv")]
+                   "--rules", str(rules_path)]
+        apply_command = [*command, "--source", "source", "--target", "result", "--apply"]
+
+        def apply(*args: str) -> dict:
+            result = subprocess.run([*apply_command, *args], env=env, capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
 
         for source, target in (("source", "source"), ("alias", "source"), ("source", "alias")):
             result = subprocess.run(
@@ -543,11 +611,23 @@ def self_test() -> None:
             assert result.returncode != 0 and "source and target" in result.stderr
             assert git("rev-parse", "source").decode() == oid
 
-        result = subprocess.run(
-            [*command, "--source", "source", "--target", "result", "--apply"],
-            env=env, capture_output=True, text=True,
-        )
-        assert result.returncode == 0, result.stderr
+        first = apply()
+        first_map = Path(first["map"])
+        original_map = first_map.read_bytes()
+        new_tip = first["new_tip"]
+        assert git("rev-parse", "result").decode() == new_tip != oid
+        second = apply()
+        second_map = Path(second["map"])
+        assert second["new_tip"] == new_tip == git("rev-parse", "result").decode()
+        assert not first_map.samefile(second_map)
+        assert first_map.parent.samefile(repo) and second_map.parent.samefile(repo)
+        assert first_map.read_bytes() == original_map
+        assert original_map.splitlines()[0] == f"# previous_target={oid}".encode()
+        assert second_map.read_bytes().splitlines()[0] == f"# previous_target={new_tip}".encode()
+        before = "2026-01-05T08:00:00+08:00"
+        after = "2026-01-05T09:00:00+08:00"
+        assert original_map.decode().splitlines()[2].split("\t") == [oid, new_tip, before, after, before, after]
+        assert second_map.read_bytes().splitlines()[1:] == original_map.splitlines()[1:]
         assert git("rev-parse", "source").decode() == oid
         assert git("rev-parse", "main").decode() == oid
         assert git("show", "-s", "--format=%aI %cI", "result") == (
@@ -558,6 +638,58 @@ def self_test() -> None:
         assert [line for line in rewritten.splitlines() if not line.startswith((b"author ", b"committer "))] == [
             line for line in raw.strip().splitlines() if not line.startswith((b"author ", b"committer "))
         ]
+
+        git("update-ref", "refs/heads/result", oid)
+        result = subprocess.run([*apply_command, "--map", str(first_map)], env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and str(first_map) in result.stderr
+        assert first_map.read_bytes() == original_map and git("rev-parse", "result").decode() == oid
+
+        competing_tip = git("hash-object", "-t", "commit", "-w", "--stdin",
+                            input_bytes=header + b"\nconcurrent update\n").decode()
+        def apply_with_fault(map_path: Path, fault: str) -> str:
+            run = subprocess.run
+
+            def run_with_fault(args, **options):
+                if args[:2] != ["git", "update-ref"]:
+                    return run(args, **options)
+                if fault == "conflict":
+                    run(["git", "update-ref", "refs/heads/result", competing_tip], cwd=repo, env=env, check=True)
+                result = run(args, **options)
+                if fault == "lost reply":
+                    result.check_returncode()
+                    raise InterruptedError("lost update-ref reply after Git applied the update")
+                return result
+
+            argv = [*apply_command[1:], "--map", str(map_path)]
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", argv),
+                patch.object(subprocess, "run", run_with_fault),
+            ):
+                try:
+                    main()
+                except SystemExit as error:
+                    assert error.code
+                    return str(error)
+            raise AssertionError(f"expected apply failure: {fault}")
+
+        archive = repo / "archive.tsv"
+        diagnostic = apply_with_fault(archive, "conflict")
+        assert competing_tip in diagnostic and oid in diagnostic, diagnostic
+        assert git("rev-parse", "result").decode() == competing_tip and not archive.exists()
+        assert Path(apply("--map", str(archive))["map"]) == archive
+        assert archive.read_text().splitlines()[0] == f"# previous_target={competing_tip}"
+        assert git("rev-parse", "result").decode() == new_tip
+
+        archive = repo / "uncertain.tsv"
+        git("update-ref", "refs/heads/result", oid)
+        diagnostic = apply_with_fault(archive, "lost reply")
+        for field in ("outcome unknown", f"map={archive}", "target=refs/heads/result",
+                      f"previous_target={oid}", f"new_tip={new_tip}"):
+            assert field in diagnostic, diagnostic
+        assert git("rev-parse", "result").decode() == new_tip and archive.read_bytes() == original_map
+        result = subprocess.run([*apply_command, "--map", str(archive)], env=env, capture_output=True, text=True)
+        assert result.returncode != 0 and str(archive) in result.stderr and archive.read_bytes() == original_map
 
         for extra in (b"x-review-marker keep-me\n", b"encoding ISO-8859-1\n"):
             custom = git("hash-object", "-t", "commit", "-w", "--stdin",
@@ -633,26 +765,26 @@ def self_test() -> None:
             rules_path.write_text(json.dumps(rules_payload))
             refs_before = git("show-ref")
             objects_before = git("count-objects", "-v")
-            map_before = (repo / "map.tsv").read_bytes()
+            existing_map = ["--map", str(first_map)]
             for mode in ([], ["--apply"]):
-                result = subprocess.run(calendar_command + mode, env=env, capture_output=True, text=True)
+                result = subprocess.run(calendar_command + existing_map + mode, env=env, capture_output=True, text=True)
                 assert result.returncode != 0, result.stdout
                 assert f"holiday calendar missing for year {missing_year}" in result.stderr, result.stderr
                 assert git("show-ref") == refs_before
                 assert git("count-objects", "-v") == objects_before
-                assert (repo / "map.tsv").read_bytes() == map_before
+                assert first_map.read_bytes() == original_map
 
             rules_path.write_text(json.dumps(rules_payload | {
                 "calendar_years": [2025, 2026, 2027], "holidays": ["2027-01-01"],
             }))
-            for mode in ([], ["--apply"]):
+            for mode in (existing_map, ["--apply"]):
                 result = subprocess.run(calendar_command + mode, env=env, capture_output=True, text=True)
                 assert result.returncode == 0, result.stderr
                 assert json.loads(result.stdout)["calendar_years"] == [2025, 2026, 2027]
-                if not mode:
+                if mode == existing_map:
                     assert git("show-ref") == refs_before
                     assert git("count-objects", "-v") == objects_before
-                    assert (repo / "map.tsv").read_bytes() == map_before
+                    assert first_map.read_bytes() == original_map
             assert git("show", "-s", "--format=%aI %cI", "result") == expected_dates
             assert git("rev-parse", "calendar").decode() == calendar_oid
 
@@ -694,7 +826,7 @@ def main() -> None:
     parser.add_argument("--source")
     parser.add_argument("--target")
     parser.add_argument("--rules", type=Path)
-    parser.add_argument("--map", dest="map_path", type=Path)
+    parser.add_argument("--map", dest="map_path", type=Path, help="new TSV path (default: unique temporary file)")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--allow-signature-loss", action="store_true")
     parser.add_argument("--self-test", action="store_true")
@@ -793,21 +925,7 @@ def main() -> None:
     if missing:
         raise RuntimeError(f"rewritten history has missing objects: {missing}")
 
-    map_path = args.map_path or Path(tempfile.gettempdir()) / (
-        f"rewrite-git-commit-times-{new_tip[:12]}.tsv"
-    )
-    write_map(map_path, old_target, rows)
-    run_git(
-        repo,
-        [
-            "update-ref",
-            "-m",
-            "rewrite selected commit times into work windows",
-            target_ref,
-            new_tip,
-            old_target,
-        ],
-    )
+    map_path = update_target_with_map(repo, target_ref, old_target, new_tip, args.map_path, rows)
     summary |= {"new_tip": new_tip, "map": str(map_path)}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
