@@ -87,8 +87,13 @@ node <skill-directory>/scripts/github-stars.mjs --json owner/repository ...
 
 If the script is unavailable, query the official GitHub API or repository pages. Record the query date,
 mark monorepo-level counts with `†`, and use `—` when no dedicated repository exists or a lookup fails.
-The script returns successful repositories plus per-repository errors, with exit code 1 for partial
-failure; keep successful counts and retry only failed lookups when needed. Stars indicate popularity,
+Malformed repository names produce individual errors before any request for those names. If any item
+fails, the script exits with code 1 and keeps successful counts. If all names are malformed, JSON
+contains an empty `repositories` array and one entry per input in `errors`. Retry only failed items
+after correcting invalid names. Invalid GitHub response fields also produce per-repository errors.
+Errors identify inputs containing URL credentials, query strings, fragments or percent escapes by
+position. Use `--self-test` alone. An unknown option or mixed self-test invocation stops the command
+before any lookup. Stars indicate popularity,
 not compatibility or quality.
 
 Prefer an existing eligible package. Otherwise recommend at most one package per distinct need. There

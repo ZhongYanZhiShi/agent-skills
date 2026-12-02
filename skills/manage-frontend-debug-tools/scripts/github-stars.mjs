@@ -3,6 +3,13 @@
 import assert from 'node:assert/strict'
 
 const repoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+// Userinfo, query strings, fragments and percent escapes can carry credentials.
+const privateUrlSyntax = /[@?#%]/
+
+function isRepoName(value) {
+  return typeof value === 'string' && repoPattern.test(value) &&
+    value.split('/').every(segment => segment !== '.' && segment !== '..')
+}
 
 function normalizeRepo(value) {
   const repo = value
@@ -11,7 +18,7 @@ function normalizeRepo(value) {
     .replace(/\/$/, '')
     .replace(/\.git$/, '')
 
-  if (!repoPattern.test(repo)) {
+  if (!isRepoName(repo)) {
     throw new Error(`Invalid repository: ${value}`)
   }
 
@@ -57,6 +64,14 @@ async function fetchStars(repo, token, fetchImpl) {
   }
 
   const data = await response.json()
+  if (!isRepoName(data?.full_name)) throw new Error('Invalid GitHub API response: full_name')
+  if (!Number.isSafeInteger(data.stargazers_count) || data.stargazers_count < 0) {
+    throw new Error('Invalid GitHub API response: stargazers_count')
+  }
+  if (typeof data.html_url !== 'string' ||
+      data.html_url.toLowerCase() !== `https://github.com/${data.full_name.toLowerCase()}`) {
+    throw new Error('Invalid GitHub API response: html_url')
+  }
   return {
     repository: data.full_name,
     stars: data.stargazers_count,
@@ -65,24 +80,40 @@ async function fetchStars(repo, token, fetchImpl) {
 }
 
 async function queryStars(repos, token, fetchImpl = fetch) {
-  const settled = await Promise.allSettled(repos.map(repo => fetchStars(repo, token, fetchImpl)))
+  const errorLabels = [...repos]
+  const settled = await Promise.allSettled(repos.map(async (input, index) => {
+    if (privateUrlSyntax.test(input)) {
+      errorLabels[index] = `input #${index + 1}`
+      throw new Error('Use owner/repository or a GitHub URL without credentials, query, fragment or percent escapes')
+    }
+    const repo = normalizeRepo(input)
+    errorLabels[index] = repo
+    return fetchStars(repo, token, fetchImpl)
+  }))
   const repositories = []
   const errors = []
   settled.forEach((result, index) => {
     if (result.status === 'fulfilled') repositories.push(result.value)
-    else errors.push({ repository: repos[index], error: result.reason.message })
+    else errors.push({ repository: errorLabels[index], error: result.reason.message })
   })
   return { repositories, errors }
 }
 
 async function main(args) {
+  const unknown = args.find(arg => arg.startsWith('-') && arg !== '--json' && arg !== '--self-test')
+  if (unknown) {
+    const [name] = unknown.split('=', 1)
+    throw new Error(/^--?[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name) ? `Unknown option: ${name}` : 'Unknown option')
+  }
+
   if (args.includes('--self-test')) {
+    if (args.length !== 1) throw new Error('Usage: pass --self-test alone')
     await selfTest()
     return
   }
 
   const json = args.includes('--json')
-  const repos = args.filter((arg) => !arg.startsWith('--')).map(normalizeRepo)
+  const repos = args.filter((arg) => !arg.startsWith('--'))
   if (repos.length === 0) {
     throw new Error('Usage: github-stars.mjs [--json] owner/repository ...')
   }
