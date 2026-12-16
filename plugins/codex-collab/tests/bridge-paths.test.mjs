@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { connect } from "./client.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const bridge = fileURLToPath(new URL("../scripts/codex_mcp_bridge.mjs", import.meta.url));
+
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codex-bridge-")));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const project = path.join(root, "sample project");
@@ -22,6 +21,7 @@ fs.writeFileSync(recorder, `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.BRIDGE_CALL_LOG, JSON.stringify({ cwd: process.cwd(), args }) + "\\n");
+if (args[0] === "exec") console.log(JSON.stringify({type:"turn.completed"}));
 const index = args.indexOf("-i");
 if (index >= 0) fs.writeFileSync(args[args.indexOf("-o") + 1], fs.readFileSync(args[index + 1], "base64"));
 `, { mode: 0o755 });
@@ -31,20 +31,12 @@ if (process.platform === "win32") {
   fs.writeFileSync(codexBin, `@echo off\r\n"${process.execPath}" "%~dp0record.cjs" %*\r\n`);
 }
 
-function callTool(name, args) {
+async function callTool(name, args) {
   const log = path.join(root, randomUUID());
   fs.writeFileSync(log, "");
   // Each call starts with an empty CLI resolution cache so an accidental --version is observable.
-  const run = spawnSync(process.execPath, [bridge], {
-    cwd: root,
-    env: { ...process.env, CODEX_BIN: codexBin, BRIDGE_CALL_LOG: log },
-    input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) + "\n",
-    encoding: "utf8",
-    timeout: 10000,
-  });
-  assert.ifError(run.error);
-  assert.equal(run.status, 0, run.stderr);
-  const { result } = JSON.parse(run.stdout);
+  const client = connect(root, { CODEX_BIN: codexBin, BRIDGE_CALL_LOG: log });
+  const result = await client.call(name, args).finally(() => client.close());
   const calls = fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
   return { result, calls };
 }
@@ -55,8 +47,8 @@ for (const name of ["codex", "codex-reply", "codex-review"]) {
 
   if (name !== "codex-review") {
     for (const cwd of [undefined, "sample project"]) {
-      test(`${name} reads the image from ${cwd ?? "the launch directory"}`, () => {
-        const { result, calls } = callTool(name, { ...args, cwd, images: ["screen.png"] });
+      test(`${name} reads the image from ${cwd ?? "the launch directory"}`, async () => {
+        const { result, calls } = await callTool(name, { ...args, cwd, images: ["screen.png"] });
         assert.ok(!result.isError, result.content[0].text);
         assert.equal(result.structuredContent.content, cwd ? blue : red);
         const directory = cwd ? project : root;
@@ -74,10 +66,10 @@ for (const name of ["codex", "codex-reply", "codex-review"]) {
   }
 
   for (const [cwd, reason] of [["missing", /ENOENT|no such/i], ["screen.png", /not a directory|ENOTDIR/i]]) {
-    test(`${name} rejects cwd ${cwd} before probing Codex`, () => {
+    test(`${name} rejects cwd ${cwd} before probing Codex`, async () => {
       const input = { ...args, cwd };
       if (name !== "codex-review") input.images = ["missing-image.png"];
-      const { result, calls } = callTool(name, input);
+      const { result, calls } = await callTool(name, input);
       assert.deepEqual(calls, []);
       assert.equal(result.isError, true);
       const message = result.content[0].text;
@@ -87,9 +79,9 @@ for (const name of ["codex", "codex-reply", "codex-review"]) {
   }
 }
 
-test("a launch-directory image cannot satisfy a project-relative lookup", () => {
+test("a launch-directory image cannot satisfy a project-relative lookup", async () => {
   fs.writeFileSync(path.join(root, "launch-only.png"), Buffer.from(red, "base64"));
-  const { result, calls } = callTool("codex", {
+  const { result, calls } = await callTool("codex", {
     prompt: "Inspect the image", cwd: "sample project", images: ["launch-only.png"],
   });
   assert.equal(result.isError, true);
@@ -98,15 +90,15 @@ test("a launch-directory image cannot satisfy a project-relative lookup", () => 
   assert.ok(calls.every(call => call.args[0] !== "exec"));
 });
 
-test("review runs in the explicitly selected project", () => {
-  const { result, calls } = callTool("codex-review", { cwd: "sample project", uncommitted: true });
+test("review runs in the explicitly selected project", async () => {
+  const { result, calls } = await callTool("codex-review", { cwd: "sample project", uncommitted: true });
   assert.ok(!result.isError, result.content[0].text);
-  const review = calls.find(call => call.args[0] === "exec" && call.args[1] === "review");
+  const review = calls.find(call => call.args[0] === "exec" && call.args.includes("review"));
   assert.equal(review.cwd, project);
 });
 
-test("review requires cwd before probing Codex", () => {
-  const { result, calls } = callTool("codex-review", {});
+test("review requires cwd before probing Codex", async () => {
+  const { result, calls } = await callTool("codex-review", {});
   assert.deepEqual(calls, []);
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /missing.*cwd|required.*cwd/i);

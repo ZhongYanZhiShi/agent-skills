@@ -1,66 +1,46 @@
 ---
 name: codex-review
 description: >-
-  Run a standard or adversarial code review using the local OpenAI Codex CLI
-  (standalone CLI or Codex Desktop bundled runtime). Use when the user asks Codex
-  to review uncommitted changes, a branch diff, a commit, or perform an
-  adversarial / critical second-opinion review.
+  Review uncommitted changes, a Git branch diff or a commit with the local
+  Codex CLI. Use for standard, focused or adversarial code reviews and
+  independent second opinions on code changes.
 ---
 
-# Codex Code Review
+# Review code with Codex
 
-Use the local OpenAI Codex agent (via the bundled **Codex MCP server** or local Codex CLI) to review code changes in the current Git repository.
+## Establish the target
 
-## 1. Model & Reasoning Selection
+Use the plugin's `codex-review` MCP tool. Pass the absolute repository directory as `cwd`. Relative directories start at the bridge launch directory. Check the Git root and current branch before choosing the scope.
 
-Always honor any `model` or `reasoning_effort` explicitly requested by the user. Otherwise, route automatically (or omit `model` to fall back to `~/.codex/config.toml` if a specific model tier is unavailable):
+| User request | Tool argument |
+| --- | --- |
+| Working tree, including staged, unstaged and untracked changes | `uncommitted: true` |
+| Branch diff | `base` with the verified target branch |
+| One commit | `commit` with the verified SHA |
 
-| Review Type | `model` | `reasoning_effort` | Rationale |
-| :--- | :--- | :--- | :--- |
-| **Standard review** (uncommitted diff, routine PR / commit) | `gpt-6.2-sol` | `medium` (`high` for large/multi-module diffs) | Fast, cost-efficient, 500K default context window. |
-| **Adversarial / security / concurrency / architecture review** | `gpt-6.2-astra` | `medium` (`high` for critical or high-risk changes) | Deepest reasoning for catching subtle edge cases and flaws. |
+Use at most one scope. For a branch review, prefer the requested target or the PR base. Otherwise check the local remote HEAD with `git symbolic-ref --short refs/remotes/origin/HEAD` and verify the merge base with HEAD. If the intended target is ambiguous, clarify it. Never silently substitute the working tree for a missing branch.
 
-## 2. Preferred: Codex MCP Server (`codex-review` / `codex`)
+## Choose the review
 
-This plugin runs a cross-platform (macOS / Windows / Linux) local MCP bridge via Node.js backed by the local Codex CLI (auto-resolving `CODEX_BIN`, standalone `codex` on `PATH` and standard user directories, and falling back to macOS Codex Desktop's bundled CLI), avoiding terminal sandbox friction.
+- **Standard** — send the scope alone. The bridge uses native CLI review. Omitting both scope and prompt defaults to uncommitted changes.
+- **Focused** — send the same scope and a `prompt` naming the concern, such as cancellation during a write. The bridge uses read-only execution with explicit scope instructions. Verify the reported diff matches the requested target.
+- **Adversarial** — include the scope and ask for concrete counterexamples, failure paths, races, data loss and missing validation. Request reproducible evidence and the smallest relevant file and line range.
+- A `prompt` alone invokes a custom native review. Include the target in the prompt if using this mode.
 
-- **Standard review**: Call `codex-review` with:
-  - `cwd` is required. Pass the target Git repository directory as an absolute path or relative to the bridge launch directory. A missing directory argument stops the review immediately. An invalid directory reports its absolute path and the reason before the bridge starts the CLI.
-  - One scope: `uncommitted: true`, `base: "main"`, or `commit: "<SHA>"`
-  - `model: "gpt-6.2-sol"`, `reasoning_effort: "medium"` (or `"high"` for large diffs)
-- **Adversarial / skeptical review**: Call `codex-review` with `model: "gpt-6.2-astra"`, `reasoning_effort: "medium"` (or `"high"`), and a challenge-oriented `prompt` (or call `codex` with `sandbox: "read-only"` and `cwd` set to the repo):
-  - Prompt guidance: *"Perform an adversarial code review. Actively try to break this implementation: challenge architectural assumptions, look for subtle edge cases, security vulnerabilities, race conditions, data loss risks, missing validation, and hidden regressions. Prioritize concrete, high-impact findings with file paths and line references."*
+Honor explicit `model` and `reasoning_effort` requests. Otherwise use the local CLI defaults. When asked to choose, prefer an available general coding model for routine reviews and a stronger reasoning model for difficult concurrency or architecture reviews.
 
-## 3. Fallback: Local Codex CLI (`codex exec review`)
+## CLI fallback
 
-If the MCP tool is unavailable or the user explicitly asks to run the CLI directly, prefer the standalone `codex` CLI (falling back to macOS Codex Desktop's bundled binary if standalone `codex` is not installed):
+Use the CLI directly if requested or MCP is unavailable. Use the configured `CODEX_BIN` or local `codex` executable. Run from the verified repository directory.
 
-- **macOS / Linux (`bash` / `zsh`)**:
-  ```bash
-  CODEX_BIN="$(command -v codex || true)"
-  [ -x "$CODEX_BIN" ] || CODEX_BIN="$HOME/.local/bin/codex"
-  [ -x "$CODEX_BIN" ] || CODEX_BIN="/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-  ```
-- **Windows (PowerShell)**:
-  ```powershell
-  $CODEX_BIN = (Get-Command codex -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
-  if (-not $CODEX_BIN) { $CODEX_BIN = "$env:USERPROFILE\.local\bin\codex.exe" }
-  ```
+```sh
+codex exec -s read-only review --uncommitted
+codex exec -s read-only review --base "$base"
+codex exec -s read-only review --commit "$sha"
+```
 
-- **Standard uncommitted review**:
-  `"$CODEX_BIN" exec review -m gpt-6.2-sol -c model_reasoning_effort='"medium"' --uncommitted`
-- **Branch diff**:
-  `"$CODEX_BIN" exec review -m gpt-6.2-sol -c model_reasoning_effort='"medium"' --base main`
-- **Specific commit**:
-  `"$CODEX_BIN" exec review -m gpt-6.2-sol -c model_reasoning_effort='"medium"' --commit <SHA>`
-- **Adversarial / security review**:
-  `"$CODEX_BIN" exec review -m gpt-6.2-astra -c model_reasoning_effort='"medium"' "Focus on concurrency bugs, edge cases, and security flaws."`
-  *(On Windows PowerShell, invoke via `& $CODEX_BIN ...` and quote the TOML override as `-c 'model_reasoning_effort="medium"'`.)*
+For a focused or adversarial review, pipe both the precise Git scope and instructions to `codex exec -s read-only -`. Do not combine native review scope flags with a positional prompt. Report authentication, network and sandbox failures without relaxing permissions.
 
-Note: CLI execution requires outbound network access and `~/.codex/` credentials. Try sandboxed first; if blocked by network/auth restrictions, retry with `BypassSandbox: true`.
+## Report findings
 
-## 4. Presenting Findings
-
-1. Summarize Codex's findings grouped by severity (blocking / high / medium / nits).
-2. Spot-check the referenced files and lines before recommending or applying fixes — treat Codex's output as a second opinion, not infallible truth.
-3. Do not automatically modify code unless the user asks you to fix the findings.
+Confirm the review completed and check referenced code. Order findings by severity. For each, give the file and lines, trigger, impact, evidence and suggested fix. Separate confirmed defects from hypotheses. If no issues are found, state the reviewed scope, checks and gaps. Report incomplete reviews explicitly. Only edit files if the user requests fixes.

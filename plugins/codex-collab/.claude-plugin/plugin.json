@@ -1,5 +1,6 @@
 {
   "name": "codex-collab",
+  "author": { "name": "ZhongYanZhiShi" },
   "version": "1.0.0",
   "description": "Collaborate with local OpenAI Codex CLI via MCP server and skills for delegated coding, debugging, second opinions, and adversarial code review."
 }
