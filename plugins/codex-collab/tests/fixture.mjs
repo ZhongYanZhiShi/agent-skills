@@ -20,19 +20,21 @@ if (argv[0] === "--version") {
   let input = "";
   process.stdin.setEncoding("utf8").on("data", s => input += s).on("end", () => {
     log({argv, cwd:process.cwd(), input, pid:process.pid});
-    if (input === "tree") {
+    // Fixture commands occupy the last line. Keep the complete CLI input in the log.
+    const command = input.split("\\n").at(-1);
+    if (command === "tree") {
       const child = require("node:child_process").spawn(process.execPath, ["-e",
         "process.on('SIGTERM', () => {});process.stdout.write('ready');setInterval(()=>{},1000)"]);
       child.stdout.once("data", () => log({descendant:child.pid}));
       return;
     }
-    if (input === "wait") return setInterval(() => {}, 1000);
-    if (input === "empty") return;
-    if (input === "crash") process.exitCode = 1;
+    if (command === "wait") return setInterval(() => {}, 1000);
+    if (command === "empty") return;
+    if (command === "crash") process.exitCode = 1;
     emit({type:"thread.started",thread_id:"fixture"});
-    if (input === "retry") emit({type:"error",message:"transient"});
+    if (command === "retry") emit({type:"error",message:"transient"});
     emit({type:"item.completed",item:{type:"agent_message",text:"message"}});
-    if (input === "fail") emit({type:"turn.failed",error:{message:"failure detail"}});
+    if (command === "fail") emit({type:"turn.failed",error:{message:"failure detail"}});
     else emit({type:"turn.completed"});
   });
 }`,

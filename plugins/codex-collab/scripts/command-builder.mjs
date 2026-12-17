@@ -3,18 +3,30 @@ import os from "node:os";
 import path from "node:path";
 
 const BRIDGE_CWD = process.cwd();
+const planningOption = {
+  type: "boolean",
+  default: false,
+  description:
+    "Set true only when the user explicitly asks Codex to create or revise a plan for this turn. " +
+    "Use read-only for a plan alone. This option never grants write access.",
+};
+
+const delegationRule =
+  "You, the calling agent, own the plan. For authorized fixes, send your concrete steps directly " +
+  "with workspace-write. Skip preliminary Codex planning calls unless the user explicitly requests one.";
 
 export const TOOLS = [
   {
     name: "codex",
-    description: "Start a local Codex session using CLI defaults unless overridden.",
+    description: "Start a local Codex session. " + delegationRule,
     inputSchema: {
       type: "object",
       properties: {
         prompt: {
           type: "string",
-          description: "The initial prompt/instructions for Codex.",
+          description: "Supply the chosen fix, scope, constraints and checks, or a specific read-only question.",
         },
+        allow_planning: planningOption,
         cwd: {
           type: "string",
           minLength: 1,
@@ -61,7 +73,7 @@ export const TOOLS = [
   },
   {
     name: "codex-reply",
-    description: "Continue an existing Codex session by threadId and follow-up prompt.",
+    description: "Continue a Codex session by threadId. " + delegationRule,
     inputSchema: {
       type: "object",
       properties: {
@@ -75,8 +87,9 @@ export const TOOLS = [
         },
         prompt: {
           type: "string",
-          description: "The follow-up prompt to continue the Codex session.",
+          description: "Supply your next steps or specific question. Resolve changes of approach yourself.",
         },
+        allow_planning: planningOption,
         cwd: {
           type: "string",
           minLength: 1,
@@ -113,7 +126,7 @@ export const TOOLS = [
   {
     name: "codex-review",
     description:
-      "Run a non-interactive code review with Codex against a Git repository " +
+      "Request findings, not an implementation plan. The calling agent plans any fixes. Review a Git repository " +
       "with at most one scope (uncommitted, base, commit). Defaults to uncommitted when no scope or prompt is set.",
     inputSchema: {
       type: "object",
@@ -281,7 +294,16 @@ export function buildCommand(name, args) {
   const scope = scopes.find((key) => args[key]);
   const review = name === "codex-review";
   const nativeReview = review && !(scope && args.prompt);
-  const prompt = review && !nativeReview ? reviewPrompt(scope, args) : args.prompt;
+  let prompt = args.prompt;
+  if (review && !nativeReview) prompt = reviewPrompt(scope, args);
+  if (!review && !args.allow_planning) {
+    prompt = [
+      "The calling agent owns the implementation plan. Do not produce a plan or alternative design.",
+      "Carry out the supplied steps or answer the specific question. If a design decision is missing " +
+        "or the approach is blocked, return the evidence and blocker to the calling agent.",
+      args.prompt,
+    ].join("\n\n");
+  }
   const argv = ["exec", "-s", args.sandbox ?? "read-only"];
   if (nativeReview) argv.push("review");
   else if (name === "codex-reply") argv.push("resume");

@@ -47,3 +47,46 @@ test("terminal failure overrides partial output, retries can recover", async (t)
   }
   assert.equal((await call("codex", { prompt: "retry" })).structuredContent.content, "message");
 });
+
+test("the calling agent supplies the fix in the first write call", async (t) => {
+  const { request, call, calls } = fixture(t);
+  const { tools } = await request("tools/list");
+  for (const name of ["codex", "codex-reply"]) {
+    const tool = tools.find((entry) => entry.name === name);
+    assert.match(tool.description, /calling agent.*own the plan/i);
+    assert.equal(tool.inputSchema.properties.allow_planning.default, false);
+  }
+  const prompt = "Cancel the previous search request.\nAdd a regression test.";
+  const result = await call("codex", { prompt, sandbox: "workspace-write" });
+  assert.ok(!result.isError);
+  const commands = calls().filter((entry) => entry.argv);
+  assert.equal(commands.length, 1);
+  assert.ok(commands[0].argv.includes("workspace-write"));
+  assert.match(commands[0].input, /Do not produce a plan/);
+  assert.ok(commands[0].input.endsWith(prompt));
+});
+
+test("Codex planning requires per-turn opt-in and never grants write access", async (t) => {
+  const { call, calls } = fixture(t);
+  const prompt = "请 Codex 给出修复方案";
+  const { structuredContent: { threadId } } = await call("codex", { prompt, allow_planning: true });
+  await call("codex-reply", { threadId, prompt: "请提供证据" });
+  await call("codex-reply", { threadId, prompt, allow_planning: true });
+  await call("codex-reply", { threadId, prompt: "Apply the chosen fix", sandbox: "workspace-write" });
+  const [plan, evidence, revised, fix] = calls().filter((entry) => entry.argv);
+  for (const turn of [plan, revised]) {
+    assert.equal(turn.input, prompt);
+    assert.ok(turn.argv.includes("read-only"));
+  }
+  assert.match(evidence.input, /Do not produce a plan/);
+  assert.ok(evidence.argv.includes("read-only"));
+  assert.match(fix.input, /Do not produce a plan/);
+  assert.ok(fix.argv.includes("workspace-write"));
+});
+
+test("invalid planning options and planning on review are rejected before launch", async (t) => {
+  const { call, calls } = fixture(t);
+  assert.equal((await call("codex", { prompt: "fix", allow_planning: "false" })).isError, true);
+  assert.equal((await call("codex-review", { cwd: ".", allow_planning: true })).isError, true);
+  assert.deepEqual(calls(), []);
+});

@@ -1,19 +1,38 @@
 ---
 name: codex-delegate
 description: >-
-  Delegate a scoped coding task, debugging investigation, or second opinion
-  to the local Codex CLI. Use when the user asks for Codex collaboration.
-  For Git change reviews use codex-review.
+  When the user asks for Codex collaboration, plan the fix yourself and
+  delegate implementation to Codex. Only delegate planning when the user
+  explicitly asks Codex to plan. For Git change reviews use codex-review.
 ---
 
 # Delegate a task to Codex
 
-## Define the task
+## Decide who does what before calling Codex
+
+You are the current agent in the host (for example, Antigravity). Own the investigation, approach and verification by default. Apply this rule to new tasks, follow-ups and the CLI fallback.
+
+1. Inspect the relevant code and evidence yourself. Use the user's existing plan if provided, or decide the concrete fix, scope and acceptance checks yourself.
+2. For an authorized fix, make the first Codex call an implementation request with `sandbox: "workspace-write"`. Skip any preliminary call asking Codex to investigate and propose a solution. A short inline handoff is enough. Wait for approval only if required.
+3. If Codex reports a blocker, check the evidence, revise the approach yourself and send the revised steps. Verify the result locally.
+
+| User request | Action |
+| --- | --- |
+| “用 Codex 修复这个问题” | Diagnose and plan here. Send Codex the steps to implement and test. |
+| “先出方案，确认后再让 Codex 修复” | Present your own plan and wait. Do not call Codex yet. |
+| “让 Codex 查一下原因” | Ask a scoped read-only question for evidence. Decide the fix yourself. |
+| “让 Codex 出方案” | Set `allow_planning: true` for this call only. Use read-only for a plan alone. |
+
+Mentioning Codex, requesting a second opinion, or asking for a plan without assigning it to Codex does not authorize Codex planning. Leave `allow_planning` unset on both `codex` and `codex-reply` by default.
+
+## Hand off the work
 
 - Identify the active project, requested outcome, constraints, files in scope and verification steps. Supply the relevant context directly. Avoid credentials and unrelated data.
 - Prefer the plugin's `codex` MCP tool. Pass an absolute `cwd` and a self-contained `prompt`. A relative directory starts at the bridge launch directory. Omitting it on a new call uses that directory.
 - Use `sandbox: "read-only"` for investigation, explanations and second opinions. Select `"workspace-write"` only for edits the user requested. Name the files or directories the task may change.
 - For visual tasks, supply `images` as local file paths. Relative image paths resolve against this call's working directory. Confirm the configured model accepts images.
+
+Example implementation prompt: “In the search handler, cancel the previous request when the query changes. Ignore stale responses using the existing request ID. Keep the public API unchanged. Add an out-of-order response test and run the search suite. Report changed files, test results and blockers.”
 
 ## Choose the model
 
@@ -27,11 +46,11 @@ Honor explicit `model` and `reasoning_effort` requests. Otherwise omit both to u
 
 ## CLI fallback
 
-Use the CLI directly if requested or MCP is unavailable. Use the configured `CODEX_BIN` or the local `codex` executable. Run from the project directory. Pipe the prompt to stdin using the following command forms.
+Use the CLI directly if requested or MCP is unavailable. Use the configured `CODEX_BIN` or the local `codex` executable. Run from the project directory. The CLI has no `allow_planning` flag. Unless the user explicitly assigned planning to Codex, instruct it to execute the supplied steps or answer the specific question and return blockers without proposing a plan. Pipe the prompt to stdin.
 
 ```sh
-codex exec -s read-only -
 codex exec -s workspace-write -
+codex exec -s read-only -
 codex exec -s read-only -i "$image" -
 codex exec -s read-only resume "$thread_id" -
 ```

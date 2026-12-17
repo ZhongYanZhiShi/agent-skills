@@ -43,4 +43,6 @@ For a focused or adversarial review, pipe both the precise Git scope and instruc
 
 ## Report findings
 
-Confirm the review completed and check referenced code. Order findings by severity. For each, give the file and lines, trigger, impact, evidence and suggested fix. Separate confirmed defects from hypotheses. If no issues are found, state the reviewed scope, checks and gaps. Report incomplete reviews explicitly. Only edit files if the user requests fixes.
+Ask Codex for findings and evidence. Confirm the review completed and check referenced code. Order findings by severity. For each, give the file and lines, trigger, impact and evidence. Separate confirmed defects from hypotheses. If no issues are found, state the reviewed scope, checks and gaps. Report incomplete reviews explicitly.
+
+As the current agent, decide the fix yourself. If the user requested repairs, hand your concrete steps to Codex for implementation through `codex-delegate`. Only ask Codex to design a solution when the user explicitly assigns planning to Codex.
