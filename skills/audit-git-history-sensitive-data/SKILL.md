@@ -65,9 +65,11 @@ Cover at least:
   metadata.
 
 Treat pattern or entropy matches as candidates, not proof. Verify candidates in
-context without contacting the credential's service. Distinguish expected Git
-author metadata from personal data accidentally embedded in repository content,
-but report both when they match the requested policy.
+context without contacting the credential's service. Treat ordinary names and
+email addresses in Git's author and committer fields as expected attribution.
+Omit those occurrences from findings and counts unless the user explicitly
+requests an audit of contributor identities. Apply this exception by field:
+evaluate the same value in commit messages, paths, or files in its own context.
 
 ## Protect Sensitive Output
 
