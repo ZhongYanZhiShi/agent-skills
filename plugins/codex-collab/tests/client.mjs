@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 export const bridge = fileURLToPath(new URL("../scripts/codex_mcp_bridge.mjs", import.meta.url));
 
 export function connect(cwd, env = {}, script = bridge) {
-  const child = spawn(process.execPath, [script], { cwd, env: { ...process.env, ...env } });
+  const child = spawn(process.execPath, [script], {
+    cwd, env: { ...process.env, CODEX_COLLAB_WORKER: "", ...env },
+  });
   const closed = once(child, "close");
   const pending = new Map();
   let sequence = 0;

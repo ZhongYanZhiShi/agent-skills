@@ -4,7 +4,12 @@
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/scripts/codex_mcp_bridge.mjs"
-      ]
+      ],
+      "timeoutSeconds": 1260,
+      "tools": {
+        "codex": { "eager": true },
+        "codex-reply": { "eager": true }
+      }
     }
   }
 }

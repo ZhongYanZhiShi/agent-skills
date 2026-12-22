@@ -10,7 +10,7 @@ description: >-
 
 ## Establish the target
 
-Use the plugin's `codex-review` MCP tool. Pass the absolute repository directory as `cwd`. Relative directories start at the bridge launch directory. Check the Git root and current branch before choosing the scope.
+Use the plugin's `codex-review` MCP tool. If you are already the Codex Collab worker, review directly without starting another session. Pass the absolute repository directory as `cwd`. Relative directories start at the bridge launch directory. Check the Git root and current branch before choosing the scope.
 
 | User request | Tool argument |
 | --- | --- |
@@ -31,18 +31,18 @@ Honor explicit `model` and `reasoning_effort` requests. Otherwise use the local 
 
 ## CLI fallback
 
-Use the CLI directly if requested or MCP is unavailable. Use the configured `CODEX_BIN` or local `codex` executable. Run from the verified repository directory.
+With the plugin guard active, use MCP and report any blocker. Only when using the standalone skill without the guard, run the configured `CODEX_BIN` or local `codex` from the verified repository directory. Set `CODEX_COLLAB_WORKER=1` only for the child process.
 
 ```sh
-codex exec -s read-only review --uncommitted
-codex exec -s read-only review --base "$base"
-codex exec -s read-only review --commit "$sha"
+CODEX_COLLAB_WORKER=1 codex exec -s read-only review --uncommitted
+CODEX_COLLAB_WORKER=1 codex exec -s read-only review --base "$base"
+CODEX_COLLAB_WORKER=1 codex exec -s read-only review --commit "$sha"
 ```
 
-For a focused or adversarial review, pipe both the precise Git scope and instructions to `codex exec -s read-only -`. Do not combine native review scope flags with a positional prompt. Report authentication, network and sandbox failures without relaxing permissions.
+For a focused or adversarial review, pipe the precise Git scope and a request for findings and evidence only to `CODEX_COLLAB_WORKER=1 codex exec -s read-only -`. Prohibit further delegation. Do not combine native review scope flags with a positional prompt. Report authentication, network and sandbox failures without relaxing permissions.
 
 ## Report findings
 
 Ask Codex for findings and evidence. Confirm the review completed and check referenced code. Order findings by severity. For each, give the file and lines, trigger, impact and evidence. Separate confirmed defects from hypotheses. If no issues are found, state the reviewed scope, checks and gaps. Report incomplete reviews explicitly.
 
-As the current agent, decide the fix yourself. If the user requested repairs, hand your concrete steps to Codex for implementation through `codex-delegate`. Only ask Codex to design a solution when the user explicitly assigns planning to Codex.
+Review alone does not authorize edits. If the user requested repairs, the host decides the fix and hands concrete steps to the worker through `codex-delegate`. Only ask the worker to design a solution when the user explicitly assigns it planning.

@@ -5,7 +5,9 @@
       "args": [
         "scripts/codex_mcp_bridge.mjs"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "env_vars": ["CODEX_HOME", "CODEX_BIN", "CODEX_MCP_TIMEOUT_SEC", "CODEX_COLLAB_WORKER", "NO_PROXY", "no_proxy"],
+      "tool_timeout_sec": 1260
     }
   }
 }

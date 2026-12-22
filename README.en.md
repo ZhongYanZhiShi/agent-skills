@@ -65,7 +65,15 @@ maintainer-facing notes that should not be loaded at runtime.
 
 | Plugin | Host | Purpose |
 | --- | --- | --- |
-| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code, Codex, OpenCode 2.x, Pi, Antigravity | Bridges to the local OpenAI Codex CLI via a zero-dependency stdio MCP server and bundled skills (`codex-delegate`, `codex-review`) for coding delegation, debugging, and adversarial code review. |
+| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code, Codex, OpenCode 2.x, Pi, Antigravity | The host investigates, plans and verifies. It delegates implementation and tests to the local Codex CLI over MCP by default. Read-only questions and Git reviews are also supported. |
+
+With the full plugin enabled, just ask “Fix out-of-order search results.” The host owns the plan even inside Codex. Only an explicit request such as “Have the plugin's Codex design the fix” delegates planning. Analysis, reviews and plan-only requests stay read-only.
+
+**Direct host writes are blocked by default.** Start a user message with `[host-edit] Fix search`, `[宿主直改] 修复搜索` or “你自己改，不用插件。” for one turn of direct editing. Normal host approvals still apply. The next user turn returns to delegation. Use the fixed prefix for an unambiguous opt-out.
+
+The host can inspect files and verify changes with read tools and simple commands such as `rg`, `cat`, `git status` and `git diff`. The plugin blocks common file edits, launching other coding agents and commands it cannot identify as read-only. Send builds, scripts and tests to the worker. Report a blocker if delegation is unavailable. The guard covers tools exposed to plugin hooks. Filesystem permissions remain the enforcement boundary.
+
+Start a new session after updating a managed installation. In Codex, review and trust `UserPromptSubmit`, `PreToolUse` and `Stop` in `/hooks`. Enable plugin hooks in Claude Code and agy and load the full plugin in OpenCode and Pi. Standalone skills and MCP servers cannot intercept host tools.
 
 ## Maintenance Conventions
 

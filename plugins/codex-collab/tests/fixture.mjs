@@ -19,7 +19,7 @@ if (argv[0] === "--version") {
 } else {
   let input = "";
   process.stdin.setEncoding("utf8").on("data", s => input += s).on("end", () => {
-    log({argv, cwd:process.cwd(), input, pid:process.pid});
+    log({argv, cwd:process.cwd(), input, pid:process.pid, worker:process.env.CODEX_COLLAB_WORKER});
     // Fixture commands occupy the last line. Keep the complete CLI input in the log.
     const command = input.split("\\n").at(-1);
     if (command === "tree") {

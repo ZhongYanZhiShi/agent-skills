@@ -9,12 +9,13 @@ import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveCodexBin } from "./cli-resolver.mjs";
 import { TOOLS, buildCommand, validate } from "./command-builder.mjs";
+import { hostInstructions } from "./host-instructions.mjs";
 import { runCodexSubprocess, checkWindowsSshReviewRunner } from "./process-runner.mjs";
 export { TOOLS, resolveCodexBin };
 
 const IS_WINDOWS = process.platform === "win32";
 const PROTOCOL_VERSION = "2024-11-05";
-const SERVER_INFO = { name: "codex-cli-bridge", version: "1.0.0" };
+const SERVER_INFO = { name: "codex-cli-bridge", version: "1.2.0" };
 
 function sendJson(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -34,6 +35,7 @@ const active = new Map();
 
 async function handleToolCall(name, args, signal) {
   try {
+    if (!hostInstructions) throw new Error("A Codex Collab worker cannot delegate again.");
     validate(name, args);
     const previousId = name === "codex-reply" ? (args.threadId ?? args.conversationId) : undefined;
     const options = { ...sessions.get(previousId), ...args };
@@ -49,7 +51,8 @@ async function handleToolCall(name, args, signal) {
     if (id && !result.isError) {
       sessions.delete(id);
       sessions.set(id, {
-        cwd: command.cwd,
+        // A read using the launch directory does not select a project for future edits.
+        cwd: options.cwd ? command.cwd : undefined,
         model: options.model,
         reasoning_effort: options.reasoning_effort,
       });
@@ -78,6 +81,7 @@ async function dispatchRequest(msg) {
       protocolVersion: clientVer,
       capabilities: { tools: {} },
       serverInfo: SERVER_INFO,
+      instructions: hostInstructions,
     });
     return;
   }
@@ -88,7 +92,7 @@ async function dispatchRequest(msg) {
   }
 
   if (method === "tools/list") {
-    sendResult(reqId, { tools: TOOLS });
+    sendResult(reqId, { tools: hostInstructions ? TOOLS : [] });
     return;
   }
 

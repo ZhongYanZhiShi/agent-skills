@@ -1,34 +1,38 @@
 ---
 name: codex-delegate
 description: >-
-  When the user asks for Codex collaboration, plan the fix yourself and
-  delegate implementation to Codex. Only delegate planning when the user
-  explicitly asks Codex to plan. For Git change reviews use codex-review.
+  Use by default for requested code changes, including bug fixes, features,
+  refactors, tests and follow-up edits, even when Codex is not mentioned.
+  Also use for explicit Codex collaboration. Exclude workers, direct-work
+  requests and Git reviews (codex-review).
 ---
 
 # Delegate a task to Codex
 
 ## Decide who does what before calling Codex
 
-You are the current agent in the host (for example, Antigravity). Own the investigation, approach and verification by default. Apply this rule to new tasks, follow-ups and the CLI fallback.
+The host is the agent talking to the user, including when the host is Codex. The worker is the separate Codex CLI session started by this plugin. If you are that worker, execute the handoff directly and never invoke this skill, the bridge or another Codex session.
 
 1. Inspect the relevant code and evidence yourself. Use the user's existing plan if provided, or decide the concrete fix, scope and acceptance checks yourself.
-2. For an authorized fix, make the first Codex call an implementation request with `sandbox: "workspace-write"`. Skip any preliminary call asking Codex to investigate and propose a solution. A short inline handoff is enough. Wait for approval only if required.
+2. For authorized edits, delegate implementation and tests in the first call with `sandbox: "workspace-write"`. Skip a preliminary planning call. A short inline handoff is enough. Respect plan mode, required approvals and explicit requests to work directly or use another workflow.
 3. If Codex reports a blocker, check the evidence, revise the approach yourself and send the revised steps. Verify the result locally.
 
 | User request | Action |
 | --- | --- |
-| “用 Codex 修复这个问题” | Diagnose and plan here. Send Codex the steps to implement and test. |
+| “修复这个问题” or “用 Codex 修复这个问题” | Diagnose and plan here. Send the worker the steps to implement and test. |
+| “按刚才的方案实现” | Send the agreed steps. Use `codex-reply` for the same task and request write access again. |
 | “先出方案，确认后再让 Codex 修复” | Present your own plan and wait. Do not call Codex yet. |
-| “让 Codex 查一下原因” | Ask a scoped read-only question for evidence. Decide the fix yourself. |
-| “让 Codex 出方案” | Set `allow_planning: true` for this call only. Use read-only for a plan alone. |
+| “让插件里的 Codex 查一下原因” | Ask a scoped read-only question for evidence. Decide the fix yourself. |
+| “让插件里的 Codex 出方案” | Set `allow_planning: true` for this call only. Use read-only for a plan alone. |
+| “让插件里的 Codex 自行决定怎么修并实施” | The user delegated both decisions and edits. Set `allow_planning: true` and `sandbox: "workspace-write"` for this call only. |
+| “[宿主直改] 修复搜索” or “你自己改，不用插件。” | Work directly in the host for this user turn only. |
 
-Mentioning Codex, requesting a second opinion, or asking for a plan without assigning it to Codex does not authorize Codex planning. Leave `allow_planning` unset on both `codex` and `codex-reply` by default.
+Leave `allow_planning` unset on both `codex` and `codex-reply` unless the user explicitly assigns planning to the worker. In a Codex host, an ambiguous “Codex，出个方案” addresses the host. A second opinion or a request to implement does not delegate planning.
 
 ## Hand off the work
 
 - Identify the active project, requested outcome, constraints, files in scope and verification steps. Supply the relevant context directly. Avoid credentials and unrelated data.
-- Prefer the plugin's `codex` MCP tool. Pass an absolute `cwd` and a self-contained `prompt`. A relative directory starts at the bridge launch directory. Omitting it on a new call uses that directory.
+- Use this plugin's `codex` MCP tool, with the host's server prefix if needed. Pass the absolute project `cwd` and a self-contained `prompt`. Relative directories start at the bridge launch directory, which can be the plugin installation.
 - Use `sandbox: "read-only"` for investigation, explanations and second opinions. Select `"workspace-write"` only for edits the user requested. Name the files or directories the task may change.
 - For visual tasks, supply `images` as local file paths. Relative image paths resolve against this call's working directory. Confirm the configured model accepts images.
 
@@ -41,22 +45,24 @@ Honor explicit `model` and `reasoning_effort` requests. Otherwise omit both to u
 ## Continue the right session
 
 - Record the returned `threadId` and use it with `codex-reply` and a follow-up `prompt`. Keep the model stable. For a model change, start a fresh session with a concise handoff.
-- The bridge remembers the last successful directory and explicit model and effort for up to 256 threads in memory. Pass the absolute project directory again if the bridge may have restarted or the thread may have been evicted. Unknown threads use the launch directory by default.
+- The bridge remembers the last successfully selected project and explicit model and effort for up to 256 threads in memory. After a restart or eviction, only read-only calls can default to the launch directory. Supply the absolute project directory again for edits.
 - Replies default to read-only. Explicitly request `workspace-write` again only when this turn requires authorized edits. Check the working tree before retrying interrupted writes.
 
-## CLI fallback
+## Write guard
 
-Use the CLI directly if requested or MCP is unavailable. Use the configured `CODEX_BIN` or the local `codex` executable. Run from the project directory. The CLI has no `allow_planning` flag. Unless the user explicitly assigned planning to Codex, instruct it to execute the supplied steps or answer the specific question and return blockers without proposing a plan. Pipe the prompt to stdin.
+Use read tools and simple inspection commands in the host. When a write is blocked, send the chosen change and tests to the worker. Never use another agent or shell command to bypass the guard. If MCP is unavailable, report the blocker. A leading `[host-edit]` or `[宿主直改]` in the current user message enables direct edits for that turn, subject to normal host permissions.
+
+When using the skill alone without the plugin guard, the CLI can serve as a fallback. Run `CODEX_BIN` or local `codex` from the project directory. Set `CODEX_COLLAB_WORKER=1` only for the child process. Pipe the handoff to stdin. Identify the worker and prohibit further delegation. The CLI has no `allow_planning` flag. Unless explicitly assigned planning, instruct it to carry out the supplied steps and return blockers without proposing a plan.
 
 ```sh
-codex exec -s workspace-write -
-codex exec -s read-only -
-codex exec -s read-only -i "$image" -
-codex exec -s read-only resume "$thread_id" -
+CODEX_COLLAB_WORKER=1 codex exec -s workspace-write -
+CODEX_COLLAB_WORKER=1 codex exec -s read-only -
+CODEX_COLLAB_WORKER=1 codex exec -s read-only -i "$image" -
+CODEX_COLLAB_WORKER=1 codex exec -s read-only resume "$thread_id" -
 ```
 
 Use the exact session ID. If it is unavailable, ask for the intended thread or start a new session with explicit context. Report authentication, network and sandbox failures without relaxing permissions.
 
 ## Verify the outcome
 
-Distinguish proposed changes from applied changes. For edits, inspect status and diffs, including staged and untracked files, and run relevant tests. Report remaining limitations. A cancelled, timed-out or failed turn does not establish completion.
+Distinguish proposed changes from applied changes. Inspect status and diffs, including staged and untracked files. Check test output and request missing checks from the worker. A cancelled, timed-out or failed turn does not establish completion.

@@ -1,0 +1,17 @@
+{
+  "codex-collab": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/delegation.mjs --agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -20,6 +20,7 @@ function quoteWinCmdArg(arg) {
 function spawnCodexProcess(codexBin, cmdArgs, cwd) {
   const spawnOptions = {
     cwd,
+    env: { ...process.env, CODEX_COLLAB_WORKER: "1" },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     detached: !IS_WINDOWS,

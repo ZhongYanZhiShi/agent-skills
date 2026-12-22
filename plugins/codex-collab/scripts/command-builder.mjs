@@ -7,18 +7,19 @@ const planningOption = {
   type: "boolean",
   default: false,
   description:
-    "Set true only when the user explicitly asks Codex to create or revise a plan for this turn. " +
-    "Use read-only for a plan alone. This option never grants write access.",
+    "Default false. Never enable for a general request like '先给我方案'. Only enable when the user " +
+    "explicitly assigns planning to the plugin's Codex this turn. Use read-only for a plan alone.",
 };
 
 const delegationRule =
-  "You, the calling agent, own the plan. For authorized fixes, send your concrete steps directly " +
-  "with workspace-write. Skip preliminary Codex planning calls unless the user explicitly requests one.";
+  "Use this tool for code changes instead of local edit or write tools. You, the calling agent, " +
+  "own the plan. Send your concrete steps, absolute project cwd and workspace-write. " +
+  "Do not call this tool for a plan you should produce yourself.";
 
 export const TOOLS = [
   {
     name: "codex",
-    description: "Start a local Codex session. " + delegationRule,
+    description: "Implement planned changes and run tests. " + delegationRule,
     inputSchema: {
       type: "object",
       properties: {
@@ -31,8 +32,8 @@ export const TOOLS = [
           type: "string",
           minLength: 1,
           description:
-            "Existing working directory. Relative paths start at the bridge launch directory, " +
-            "which is also the default.",
+            "Required for edits. Use the absolute project directory from your context. Relative paths " +
+            "start at the bridge launch directory.",
         },
         model: {
           type: "string",
@@ -79,7 +80,7 @@ export const TOOLS = [
       properties: {
         threadId: {
           type: "string",
-          description: "The threadId returned by a previous codex call.",
+          description: "Required session ID returned by a previous codex call.",
         },
         conversationId: {
           type: "string",
@@ -94,8 +95,8 @@ export const TOOLS = [
           type: "string",
           minLength: 1,
           description:
-            "Defaults to the last successful directory for this thread in this bridge, " +
-            "then the launch directory. Relative paths start at the launch directory.",
+            "Pass the absolute project directory for edits unless already selected in this thread. " +
+            "Only read-only calls fall back to the bridge launch directory.",
         },
         sandbox: {
           type: "string",
@@ -118,8 +119,8 @@ export const TOOLS = [
             "Optional local images to attach (-i <FILE>). Relative paths start at this turn's working directory.",
         },
       },
+      // OpenCode renders top-level anyOf as unknown. validate() checks the ID or its legacy alias.
       required: ["prompt"],
-      anyOf: [{ required: ["threadId"] }, { required: ["conversationId"] }],
       additionalProperties: false,
     },
   },
@@ -276,7 +277,7 @@ function reviewPrompt(scope, args) {
   return [
     "Perform a read-only Git code review of " + target + ".",
     "Verify the target first. If unavailable, report that and stop. Do not edit files.",
-    "Report concrete findings with paths and lines, ordered by severity.",
+    "Include paths and lines, ordered by severity.",
     args.title && "Title: " + args.title,
     args.prompt,
   ]
@@ -285,6 +286,9 @@ function reviewPrompt(scope, args) {
 }
 
 export function buildCommand(name, args) {
+  if (args.sandbox && args.sandbox !== "read-only" && !args.cwd) {
+    throw new Error("No edits made. Retry with cwd set to the absolute project directory and the same steps.");
+  }
   let cwd;
   try {
     cwd = resolveWorkingDirectory(args.cwd);
@@ -296,13 +300,23 @@ export function buildCommand(name, args) {
   const nativeReview = review && !(scope && args.prompt);
   let prompt = args.prompt;
   if (review && !nativeReview) prompt = reviewPrompt(scope, args);
-  if (!review && !args.allow_planning) {
-    prompt = [
-      "The calling agent owns the implementation plan. Do not produce a plan or alternative design.",
-      "Carry out the supplied steps or answer the specific question. If a design decision is missing " +
-        "or the approach is blocked, return the evidence and blocker to the calling agent.",
-      args.prompt,
-    ].join("\n\n");
+  if (prompt) {
+    const instructions = ["You are the Codex Collab worker. Do not delegate or start another Codex session."];
+    if (review) {
+      instructions.push("Report findings and evidence only, with no implementation plan. Do not edit files.");
+    } else if (args.allow_planning) {
+      instructions.push("The user delegated planning to you for this turn only.");
+    } else {
+      instructions.push(
+        "The calling agent owns the implementation plan this turn. Do not produce a plan or alternative design.",
+        "Carry out the supplied steps or answer the specific question. If a design decision is missing " +
+          "or the approach is blocked, return the evidence and blocker to the calling agent.",
+      );
+    }
+    if (args.sandbox === "workspace-write") {
+      instructions.push("Run the requested checks and report changes, results and any blockers.");
+    }
+    prompt = [...instructions, prompt].join("\n\n");
   }
   const argv = ["exec", "-s", args.sandbox ?? "read-only"];
   if (nativeReview) argv.push("review");

@@ -1,7 +1,8 @@
 {
   "name": "codex-collab",
-  "version": "1.0.0",
-  "description": "Collaborate with local OpenAI Codex CLI via MCP server and skills for delegated coding, debugging, second opinions, and adversarial code review.",
+  "version": "1.2.0",
+  "description": "The host plans and verifies. The local Codex CLI implements and tests. Block direct host edits unless the user opts out for the current turn.",
+  "hooks": "./hooks/delegation.json",
   "skills": "./skills/",
   "mcpServers": "./codex.mcp.json"
 }

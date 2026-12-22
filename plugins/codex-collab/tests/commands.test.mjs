@@ -9,6 +9,7 @@ test("reject conflicting scopes and invalid options before CLI discovery", async
     ["codex-review", { cwd: ".", uncommitted: "false" }],
     ["codex-review", { cwd: ".", config: {} }],
     ["codex-reply", { prompt: "x" }],
+    ["codex-reply", { prompt: "x", threadId: "one", conversationId: "two" }],
     ["codex-reply", { prompt: "x", threadId: "--last" }],
     ["codex", { prompt: " " }],
     ["codex", { prompt: "x", model: "a\0b" }],
@@ -35,6 +36,7 @@ for (const [scope, value, expected] of [
     assert.equal(native.input, "");
     assert.ok(!targeted.argv.includes("review") && targeted.argv.includes("read-only"));
     assert.ok(targeted.input.includes(expected) && targeted.input.includes("inspect races"));
+    assert.match(targeted.input, /findings.*evidence.*no implementation plan/i);
   });
 }
 
@@ -49,39 +51,86 @@ test("terminal failure overrides partial output, retries can recover", async (t)
 });
 
 test("the calling agent supplies the fix in the first write call", async (t) => {
-  const { request, call, calls } = fixture(t);
+  const { root, request, call, calls } = fixture(t);
   const { tools } = await request("tools/list");
   for (const name of ["codex", "codex-reply"]) {
     const tool = tools.find((entry) => entry.name === name);
     assert.match(tool.description, /calling agent.*own the plan/i);
     assert.equal(tool.inputSchema.properties.allow_planning.default, false);
+    assert.ok(!tool.inputSchema.anyOf, "OpenCode needs a plain object for the tool signature");
   }
   const prompt = "Cancel the previous search request.\nAdd a regression test.";
-  const result = await call("codex", { prompt, sandbox: "workspace-write" });
+  const result = await call("codex", { cwd: root, prompt, sandbox: "workspace-write" });
   assert.ok(!result.isError);
   const commands = calls().filter((entry) => entry.argv);
   assert.equal(commands.length, 1);
   assert.ok(commands[0].argv.includes("workspace-write"));
+  assert.equal(commands[0].worker, "1");
+  assert.match(commands[0].input, /Do not delegate/i);
   assert.match(commands[0].input, /Do not produce a plan/);
+  assert.match(commands[0].input, /Run the requested checks/);
   assert.ok(commands[0].input.endsWith(prompt));
 });
 
-test("Codex planning requires per-turn opt-in and never grants write access", async (t) => {
-  const { call, calls } = fixture(t);
+test("planning and writing require independent per-turn opt-ins", async (t) => {
+  const { root, call, calls } = fixture(t);
   const prompt = "请 Codex 给出修复方案";
-  const { structuredContent: { threadId } } = await call("codex", { prompt, allow_planning: true });
+  const { structuredContent: { threadId } } = await call("codex", { cwd: root, prompt, allow_planning: true });
   await call("codex-reply", { threadId, prompt: "请提供证据" });
   await call("codex-reply", { threadId, prompt, allow_planning: true });
   await call("codex-reply", { threadId, prompt: "Apply the chosen fix", sandbox: "workspace-write" });
-  const [plan, evidence, revised, fix] = calls().filter((entry) => entry.argv);
+  await call("codex-reply", {
+    threadId,
+    prompt: "请插件里的 Codex 自行决定怎么修并实施",
+    allow_planning: true,
+    sandbox: "workspace-write",
+  });
+  await call("codex-reply", { threadId, prompt: "Summarize the result" });
+  const [plan, evidence, revised, fix, both, next] = calls().filter((entry) => entry.argv);
   for (const turn of [plan, revised]) {
-    assert.equal(turn.input, prompt);
+    assert.ok(turn.input.endsWith(prompt));
+    assert.match(turn.input, /Do not delegate/i);
     assert.ok(turn.argv.includes("read-only"));
   }
-  assert.match(evidence.input, /Do not produce a plan/);
-  assert.ok(evidence.argv.includes("read-only"));
+  for (const turn of [plan, revised, both]) {
+    assert.match(turn.input, /delegated planning to you for this turn only/);
+    assert.doesNotMatch(turn.input, /Do not produce a plan/);
+  }
+  for (const turn of [evidence, next]) {
+    assert.match(turn.input, /Do not produce a plan/);
+    assert.doesNotMatch(turn.input, /delegated planning/);
+    assert.ok(turn.argv.includes("read-only"));
+  }
   assert.match(fix.input, /Do not produce a plan/);
   assert.ok(fix.argv.includes("workspace-write"));
+  assert.ok(both.argv.includes("workspace-write"));
+  assert.ok([plan, evidence, revised, fix, both, next].every((turn) => turn.worker === "1"));
+});
+
+test("writes never fall back to the bridge launch directory", async (t) => {
+  const { call, calls } = fixture(t);
+  const write = { prompt: "Apply the fix", sandbox: "workspace-write" };
+  for (const sandbox of ["workspace-write", "danger-full-access"]) {
+    const result = await call("codex", { ...write, sandbox });
+    assert.ok(result.isError);
+    assert.match(result.content[0].text, /cwd/);
+  }
+  assert.ok((await call("codex-reply", { ...write, threadId: "unknown" })).isError);
+  assert.deepEqual(calls(), []);
+  const { structuredContent: { threadId } } = await call("codex", { prompt: "Read only" });
+  assert.ok((await call("codex-reply", { ...write, threadId })).isError);
+  assert.equal(calls().filter((turn) => turn.argv).length, 1);
+});
+
+test("a worker cannot delegate a second time, even through a direct MCP call", async (t) => {
+  const { request, call, calls, root } = fixture(t, { CODEX_COLLAB_WORKER: "1" });
+  const init = await request("initialize", { protocolVersion: "2025-06-18" });
+  assert.ok(!init.instructions);
+  assert.deepEqual((await request("tools/list")).tools, []);
+  const result = await call("codex", { cwd: root, prompt: "Implement", sandbox: "workspace-write" });
+  assert.ok(result.isError);
+  assert.match(result.content[0].text, /worker/i);
+  assert.deepEqual(calls(), []);
 });
 
 test("invalid planning options and planning on review are rejected before launch", async (t) => {

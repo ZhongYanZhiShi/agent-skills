@@ -50,7 +50,15 @@ plugins/
 
 | 插件 | 适用宿主 | 用途 |
 | --- | --- | --- |
-| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code、Codex、OpenCode 2.x、Pi、Antigravity | 通过零依赖本地 MCP 桥接与配套技能（`codex-delegate`、`codex-review`）调用本机 OpenAI Codex CLI，执行编码委托、调试诊断与对抗式代码审查。 |
+| [`plugins/codex-collab`](plugins/codex-collab/plugin.json) | Claude Code、Codex、OpenCode 2.x、Pi、Antigravity | 当前智能体负责调查、制定方案和验收，默认通过本地 MCP 把编码和测试交给 Codex CLI。也支持只读问答和 Git 审查。 |
+
+启用完整插件后，直接说「修复搜索结果乱序」即可。即使当前会话在 Codex 中，仍由当前智能体规划。只有明确把规划交给插件里的 Codex 才会委派规划。只要求分析、审查或先看方案时不写代码。
+
+**默认拦截宿主写入。** 在消息开头写 `[宿主直改] 修复搜索结果乱序`、`[host-edit] Fix search` 或「你自己改，不用插件。修复搜索结果乱序」可单独放行本轮。下一轮自动恢复委派。放行仍需遵守宿主自身的审批规则。为避免误授权，建议使用固定前缀。
+
+宿主可以用读取工具以及 `rg`、`cat`、`git status`、`git diff` 等简单命令调查和验收。插件会拦截常见文件修改工具、启动其他编码代理和无法识别为只读的命令。构建、脚本和测试都交给插件里的 Codex。委派不可用时报告阻塞。拦截只覆盖宿主交给插件检查的工具，不能替代文件系统权限控制。
+
+更新受管安装后请重开会话。Codex 用户需在 `/hooks` 中审阅并信任 `UserPromptSubmit`、`PreToolUse` 和 `Stop`。Claude Code 与 agy 需启用插件钩子，OpenCode 和 Pi 需加载完整插件。仅复制技能或单独配置 MCP 不会拦截宿主工具。
 
 ## 维护约定
 
