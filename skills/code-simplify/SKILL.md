@@ -1,11 +1,9 @@
 ---
 name: code-simplify
-description: Use when reviewing a code diff for simplification, reuse, or efficiency, or when asked to clean up, simplify, or optimize existing changes. Applies to scoped changes rather than whole-project audits.
+description: Use when reviewing or simplifying specific files, patches, commits, or current changes for reuse, maintainability, or efficiency. Exclude whole-project audits.
 ---
 
 # Code Simplify
-
-Review existing changes for reuse, maintainability, and efficiency. Choose the mode below before acting.
 
 ## 1. Determine Mode and Scope
 
@@ -14,9 +12,9 @@ Read the current context and the user's wording:
 - Review mode: when the user asks to review, audit, check a diff, or assess quality, report findings first and do not edit.
 - Cleanup mode: when the user authorizes cleanup, simplification, optimization, or fixes, apply only the minimum necessary changes within that scope. Existing authorization persists; completing an implementation alone does not authorize an extra cleanup task.
 
-Start scope collection with `git status --short`. Read `git diff` and `git diff --cached` for tracked files; use `git diff HEAD` when all tracked changes must be covered. For untracked files, use `git ls-files --others --exclude-standard`, then read only candidates within the user's scope or recent editing context. If the user supplies a path, patch, or diff, use that scope.
+Use the requested files, patch, diff, or commit range first. Review a named file even in a clean worktree. Honor staged-only or diff-only limits. If a specified target is missing, report it without substituting other changes.
 
-Do not include unrelated dirty-worktree changes in a fix. If there is no diff, no relevant untracked file, and no recently edited file, say there is nothing to review and stop.
+Only when no target is specified, inspect `git status --short`, `git diff`, and `git diff --cached`. Find untracked candidates with `git ls-files --others --exclude-standard`. Read only relevant candidates and recently edited files. If none remain, say there is nothing to review. Keep unrelated edits out of any fix.
 
 ## 2. Review Three Dimensions
 

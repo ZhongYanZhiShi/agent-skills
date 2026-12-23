@@ -38,7 +38,7 @@ plugins/
 | `skills/audit-project` | 面向 React、Next.js、Vue、Nuxt、Node.js 及 Monorepo 执行全量只读审查，输出带覆盖情况、证据和优先级的风险、优化项与重构建议。 |
 | `skills/audit-git-history-sensitive-data` | 只读分析 Git 历史中的密钥、个人信息、本机路径及其他敏感数据，并以脱敏证据报告结果。 |
 | `skills/commit-message` | 根据项目约定和提交历史选择语言生成 Conventional Commit，并在用户明确要求时执行本地 `git commit`；无法判断时默认使用简体中文。 |
-| `skills/code-simplify` | 审查、精简并清理代码改动，重点关注复用性、可维护性和运行效率。 |
+| `skills/code-simplify` | 审查或精简指定文件、补丁、提交范围或当前改动，关注复用性、可维护性和运行效率。 |
 | `skills/frontend-file-structure` | 规划、评审或重构 React、Vue、Next.js、Nuxt、Vite 等前端项目的文件结构与目录边界。 |
 | `skills/manage-frontend-debug-tools` | 自动识别 React、Vue、Next.js、Nuxt 与工作区，按需求比较 Stars、推荐、安装、更新并验证写入项目的本地调试包；不管理浏览器扩展。 |
 | `skills/post-code-reflection` | 按学习或复盘需求解释代码设计、比较方案和总结经验，练习仅在需要时提供。 |
