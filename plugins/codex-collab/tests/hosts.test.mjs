@@ -76,7 +76,12 @@ test("OpenCode guides direct tool choice and uses the session's active project",
     assert.equal(event.metadata.other, 1);
     const tools = { edit: {}, write: {}, shell: {}, read: {}, [tool]: {} };
     const messages = [{ role: "user", metadata: event.metadata }, { role: "assistant" }];
-    handlers.context({ sessionID, system: [], tools, messages });
+    const system = [];
+    handlers.context({ sessionID, system, tools, messages });
+    if (tools[tool] && !tools.edit) {
+      assert.ok(system[0].text.includes(hostInstructions));
+      assert.ok(system[0].text.includes(tool));
+    }
     return tools;
   };
   const shell = (sessionID) => handlers["execute.before"]({

@@ -12,8 +12,8 @@ const planningOption = {
 };
 
 const delegationRule =
-  "Use this tool for code changes instead of local edit or write tools. You, the calling agent, " +
-  "own the plan. Send your concrete steps, absolute project cwd and workspace-write. " +
+  "You, the calling agent, own the plan. Send the absolute project cwd. Use read-only for evidence. " +
+  "For authorized changes, send your steps and workspace-write instead of using local edit tools. " +
   "Do not call this tool for a plan you should produce yourself.";
 
 export const TOOLS = [

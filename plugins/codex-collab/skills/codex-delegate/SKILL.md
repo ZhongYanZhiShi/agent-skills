@@ -50,7 +50,7 @@ Honor explicit `model` and `reasoning_effort` requests. Otherwise omit both to u
 
 ## Write guard
 
-Use read tools and simple inspection commands in the host. When a write is blocked, send the chosen change and tests to the worker. Never use another agent or shell command to bypass the guard. If MCP is unavailable, report the blocker. A leading `[host-edit]` or `[宿主直改]` in the current user message enables direct edits for that turn, subject to normal host permissions.
+Use read tools and simple inspection commands in the host. If an inspection is blocked, request only the missing evidence with the project `cwd` and `sandbox: "read-only"`. Keep plan-only requests in the host. For authorized edits, send the chosen change and tests to the worker. Never use another agent or shell command to bypass the guard. If MCP is unavailable, report the blocker. A leading `[host-edit]` or `[宿主直改]` in the current user message enables direct edits for that turn, subject to normal host permissions.
 
 When using the skill alone without the plugin guard, the CLI can serve as a fallback. Run `CODEX_BIN` or local `codex` from the project directory. Set `CODEX_COLLAB_WORKER=1` only for the child process. Pipe the handoff to stdin. Identify the worker and prohibit further delegation. The CLI has no `allow_planning` flag. Unless explicitly assigned planning, instruct it to carry out the supplied steps and return blockers without proposing a plan.
 

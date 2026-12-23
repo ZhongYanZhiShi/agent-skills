@@ -42,6 +42,28 @@ test("host inspection stays available but shell writes and arbitrary programs do
   ]) assert.equal(readOnlyCommand(command), false, command);
 });
 
+test("Git queries used by review, commit and audit skills remain read-only through PreToolUse", () => {
+  const check = (command) => hook({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
+  for (const command of [
+    "git rev-parse --abbrev-ref refs/remotes/origin/HEAD", "git merge-base HEAD origin/main",
+    "git log -30 --no-merges --oneline", "git diff --cached --quiet", "git diff HEAD --quiet -- src/app.ts",
+    "git --literal-pathspecs diff HEAD -- 'list[1].tsx'", "git -C repo --literal-pathspecs diff --cached --quiet -- 'a b'",
+    "git ls-files --others --exclude-standard", "git rev-parse --is-inside-work-tree",
+    "git rev-parse --is-shallow-repository", "git rev-list --count HEAD", "git -C repo rev-list --count --all",
+  ]) assert.equal(check(command), "", command);
+  for (const command of [
+    "git symbolic-ref HEAD refs/heads/other", "git rev-list --count --output=out",
+    "git rev-list --count HEAD --output=out", "git diff --cached --quiet --output=out",
+    "git --literal-pathspecs diff --output=out", "git --literal-pathspecs commit --only -- 'list[1].tsx'",
+    "git --literal-pathspecs add -- 'list[1].tsx'", "git --literal-pathspecs diff HEAD -- list[1].tsx",
+    "git ls-files --others --exclude-standard && git add .", "git log -30 --no-merges --output=out",
+  ]) {
+    const decision = check(command).hookSpecificOutput;
+    assert.equal(decision.permissionDecision, "deny", command);
+    assert.match(decision.permissionDecisionReason, /read-only/);
+  }
+});
+
 test("a read-only command field cannot mask a different command in the same call", () => {
   for (const [tool, key] of [["exec_command", "cmd"], ["run_command", "CommandLine"], ["Bash", "command"]]) {
     assert.equal(blocksHostTool(tool, { [key]: "cat sum.js" }), false);

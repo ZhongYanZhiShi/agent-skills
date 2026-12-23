@@ -27,7 +27,7 @@ export default Plugin.define({
       system.push({
         type: "text",
         text: tools[workerTool]
-          ? `Use ${workerTool} to implement and test your plan. Host edits and shell writes are blocked.`
+          ? `${hostInstructions}\nThe worker tool in this session is ${workerTool}.`
           : hostInstructions,
       });
     });

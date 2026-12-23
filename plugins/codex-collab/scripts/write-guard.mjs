@@ -1,6 +1,6 @@
-export const denied = "Codex Collab blocked a direct host change. Inspect the files, decide the fix, " +
-  "then call the plugin's codex tool with your steps, tests, project cwd and workspace-write. " +
-  "Use codex-reply for follow-ups. If unavailable, report the blocker. Do not try another write tool.";
+export const denied = "Codex Collab blocked this host tool. For inspection, use a read tool or ask the " +
+  "plugin's codex tool a scoped read-only question with the project cwd. For authorized edits only, " +
+  "delegate your chosen steps and tests. If unavailable, report the blocker. Do not bypass the guard.";
 
 export const directNotice = "The user explicitly requested direct host edits for this turn. " +
   "Work directly within the requested scope and normal permissions.";
@@ -26,11 +26,21 @@ function inspection(words) {
   if (program !== "git") return false;
   if (args[0] === "-C") args.splice(0, 2);
   if (args[0] === "--no-pager") args.shift();
-  if (args[0] === "branch") return args.length === 2 && args[1] === "--show-current";
-  if (!["status", "diff", "log", "show", "ls-files", "rev-parse", "grep", "merge-base"].includes(args.shift())) {
+  if (args[0] === "--literal-pathspecs" && args[1] === "diff") args.shift();
+  const subcommand = args.shift();
+  if (subcommand === "branch") return args.length === 1 && args[0] === "--show-current";
+  if (subcommand === "rev-list") {
+    return args.length === 2 && args[0] === "--count" && (args[1] === "--all" || /^[\w][\w./~-]*$/.test(args[1]));
+  }
+  if (subcommand === "ls-files" && args.length === 2 &&
+      args[0] === "--others" && args[1] === "--exclude-standard") return true;
+  if (!["status", "diff", "log", "show", "ls-files", "rev-parse", "grep", "merge-base"].includes(subcommand)) {
     return false;
   }
   return args.every((arg) => !arg.startsWith("-") ||
+    (subcommand === "log" && arg === "--no-merges") ||
+    (subcommand === "diff" && arg === "--quiet") ||
+    (subcommand === "rev-parse" && ["--is-inside-work-tree", "--is-shallow-repository"].includes(arg)) ||
     /^(?:--|-[0-9]+|-[npU]\d*|-[bsu]+|--(?:cached|staged|stat|shortstat|check|name-only|name-status|oneline|short|branch|porcelain|show-toplevel|abbrev-ref|no-color|no-ext-diff|no-textconv|no-renames))$/.test(arg));
 }
 
