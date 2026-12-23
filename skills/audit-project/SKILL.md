@@ -71,4 +71,4 @@ For frontend scope, inventory every route and statically review pages, layouts, 
 
 ## 7. Report
 
-Follow the report contract to derive completion status and present coverage, required validation, and investigation items separately. Default to Markdown in the conversation; persist a report only when requested. Include remaining batches and continuation steps for blockers. If the temporary ledger is lost, regenerate it from the project map rather than inventing completion from memory.
+Open with the derived completion status, scope, highest-impact finding and evidence (if any), blockers, and next action. Follow the report contract for the full findings, coverage, required validation, and investigation items. Reference finding IDs to avoid repeating details. Default to Markdown in the conversation and save only on request. Rebuild a lost temporary ledger from the project map.

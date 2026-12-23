@@ -23,7 +23,7 @@
 
 - 必须优先使用 Playwright 自带 Chromium；不要设置 `channel: "chrome"`，不要指定系统 Chrome 的 `executablePath`。
 - 默认保持 `headless: true`、视口 `1280x720`、并发 1；再使用一个常见移动视口复查响应式行为。
-- 若项目已有 Playwright 但缺少 bundled Chromium，先取得用户授权与宿主批准，再运行 `pnpm exec playwright install chromium`；这不授权安装或升级项目包。
+- 若项目已有 Playwright 但缺少 bundled Chromium，确认用户授权与宿主批准覆盖浏览器下载后，才用项目已有包管理器调用本地 Playwright 的 `install chromium`。禁止临时下载 CLI、安装或升级项目包。缺少本地工具或授权时记录受阻。
 - 不需要登录态时使用隔离的普通 context。需要保持 Cookie、localStorage、IndexedDB 或缓存时，使用 `chromium.launchPersistentContext()`。
 - 持久上下文的 `userDataDir` 只能是项目根目录下 `.playwright/user-data`；不得读取或复用系统 Chrome 用户目录。
 - 获得授权后只允许 Playwright 通过持久上下文使用该目录；代理不得直接打开、搜索、提取或输出 Cookie、Token、localStorage、IndexedDB 或其他登录态内容。
