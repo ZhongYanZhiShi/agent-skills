@@ -61,13 +61,34 @@ test('mixed JSON batch keeps successes and identifies validation and API failure
   assert.equal(stderr, '')
 })
 
-test('all malformed inputs produce individual JSON errors without requests', () => {
-  const inputs = ['bad', 'also-bad', './repo', '../repo', 'sample/.', 'https://github.com/sample/..']
+test('simple spelling errors remain identifiable without requests', () => {
+  const inputs = ['bad', 'also-bad']
   const { stdout, requests } = run(1, '--json', ...inputs)
   const { repositories, errors } = JSON.parse(stdout)
   assert.deepEqual(repositories, [])
   assert.deepEqual(errors, inputs.map(repository => ({ repository, error: 'Invalid repository: ' + repository })))
   assert.deepEqual(requests, [])
+})
+
+test('invalid paths never enter error labels or messages, and do not trigger requests', () => {
+  const inputs = ['/home/fixture-user/work', ' C:/Users/fixture-user/work ', 'C:\\Users\\fixture-user\\work',
+    '\\\\fixture-host\\fixture-user', '~/fixture-user', 'file:///home/fixture-user', 'relative/fixture-user/work',
+    './repo', '../repo', 'sample/.', 'https://github.com/sample/..']
+  const labels = inputs.map((_, i) => `input #${i + 1}`)
+  for (const options of [[], ['--json']]) {
+    const { stdout, stderr, requests } = run(1, ...options, ...inputs)
+    assert.deepEqual(requests, [])
+    assert.doesNotMatch(stdout + stderr, /fixture|sample|repo\//)
+    if (options.length) {
+      const { repositories, errors } = JSON.parse(stdout)
+      assert.deepEqual(repositories, [])
+      assert.deepEqual(errors.map(item => item.repository), labels)
+      assert.equal(stderr, '')
+    } else {
+      assert.equal(stdout, '')
+      for (const label of labels) assert.ok(stderr.includes(label + ':'))
+    }
+  }
 })
 
 test('invalid API fields are per-item errors and dotted names with zero stars succeed', () => {

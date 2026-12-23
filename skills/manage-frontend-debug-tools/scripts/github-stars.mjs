@@ -18,18 +18,14 @@ function normalizeRepo(value) {
     .replace(/\/$/, '')
     .replace(/\.git$/, '')
 
-  if (!isRepoName(repo)) {
-    throw new Error(`Invalid repository: ${value}`)
-  }
-
-  return repo
+  return isRepoName(repo) ? repo : undefined
 }
 
 async function selfTest() {
   assert.equal(normalizeRepo('aidenybai/react-scan'), 'aidenybai/react-scan')
   assert.equal(normalizeRepo('https://github.com/vuejs/devtools.git'), 'vuejs/devtools')
   assert.equal(normalizeRepo('https://github.com/vuejs/devtools.git/'), 'vuejs/devtools')
-  assert.throws(() => normalizeRepo('not-a-repository'))
+  assert.equal(normalizeRepo('not-a-repository'), undefined)
   const output = await queryStars(['good/repo', 'missing/repo', 'offline/repo'], undefined, async url => {
     if (url.endsWith('/offline/repo')) throw new Error('Network unavailable')
     return url.endsWith('/good/repo')
@@ -80,13 +76,14 @@ async function fetchStars(repo, token, fetchImpl) {
 }
 
 async function queryStars(repos, token, fetchImpl = fetch) {
-  const errorLabels = [...repos]
+  // Never echo unvalidated paths or URLs. Keep simple spelling errors identifiable.
+  const errorLabels = repos.map((value, index) => /^[\w.-]+$/.test(value) ? value : `input #${index + 1}`)
   const settled = await Promise.allSettled(repos.map(async (input, index) => {
     if (privateUrlSyntax.test(input)) {
-      errorLabels[index] = `input #${index + 1}`
       throw new Error('Use owner/repository or a GitHub URL without credentials, query, fragment or percent escapes')
     }
     const repo = normalizeRepo(input)
+    if (!repo) throw new Error(`Invalid repository: ${errorLabels[index]}`)
     errorLabels[index] = repo
     return fetchStars(repo, token, fetchImpl)
   }))
