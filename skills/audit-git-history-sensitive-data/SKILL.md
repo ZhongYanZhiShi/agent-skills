@@ -46,11 +46,18 @@ surfaces:
 
 1. Commit messages, author and committer metadata, filenames, and symlink
    targets.
-2. Each unique reachable blob, mapped back to every commit and path that
-   exposes it. Avoid rescanning identical blobs.
+2. Scan each unique reachable blob once. Separately map each matching object
+   to every in-scope commit and path that exposes it.
 3. Deleted and renamed files, not only the current tree.
 4. Text and decodable structured files; classify unreadable binaries for
    follow-up instead of treating them as clean.
+
+For example, `git rev-list --objects` can list only one name for a shared blob.
+Inside the redacting process, run `git ls-tree -r -z --full-tree <commit>` for
+each selected commit and tip. Keep `--full-tree` even in a subdirectory so
+sibling paths are included. Split records at NUL, then the first tab. Match the blob ID in the
+header and retain every matching path, including copies and renames. Reuse
+results for identical root trees. Report each requested tip separately.
 
 Cover at least:
 
@@ -86,7 +93,7 @@ Report:
 - severity and confidence;
 - first reachable commit, abbreviated object ID, path, and line when available;
 - category and redacted evidence;
-- whether the value remains reachable from the requested refs;
+- whether the value is present at each requested tip or only reachable in its history;
 - scanner limitations and uninspected external stores.
 
 Return zero findings only after checking commit metadata, paths, and reachable

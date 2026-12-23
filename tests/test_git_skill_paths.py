@@ -60,6 +60,27 @@ class GitPathTests(unittest.TestCase):
         self.assertEqual(self.git("diff", "--cached", "--name-only"), b"notes\n")
         self.assertEqual(self.git("diff", "--name-only"), sibling.encode() + b"\n")
 
+    def test_subdirectory_audit_includes_all_copies_and_the_tip(self):
+        tree = example("audit-git-history-sensitive-data", "ls-tree", "<commit>")
+        sub = self.repo / "nested"
+        sub.mkdir()
+        (sub / "copy").write_bytes(b"example")
+        (self.repo / "original").write_bytes(b"example")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "two copies")
+        blob = self.git("rev-parse", "HEAD:original").strip()
+        self.git("mv", "original", "renamed")
+        self.git("commit", "-qm", "rename")
+        (sub / "copy").unlink()
+        self.git("commit", "-qam", "remove one copy")
+        sub.mkdir(exist_ok=True)
+        matches = []
+        for revision in self.git("rev-list", "--reverse", "HEAD").decode().splitlines():
+            entries = self.git(*tree, revision, cwd=sub).split(b"\0")
+            pairs = (entry.split(b"\t", 1) for entry in entries if entry)
+            matches.append({path for header, path in pairs if header.split()[2] == blob})
+        self.assertEqual(matches, [{b"nested/copy", b"original"}, {b"nested/copy", b"renamed"}, {b"renamed"}])
+
 
 if __name__ == "__main__":
     unittest.main()
