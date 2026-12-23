@@ -77,6 +77,9 @@ Start a new session after updating a managed installation. In Codex, review and 
 
 ## Maintenance Conventions
 
+Use the [skill regression scenarios](tests/skill-scenarios.md) to check affected requests
+and side effects. The automated script and plugin checks are at the end of the checklist.
+
 When adding or modifying a skill, first ensure that the `name` and
 `description` fields in the `SKILL.md` frontmatter accurately cover its
 triggering scenarios. Then maintain the body and update `SKILL.zh-Hans.md` in

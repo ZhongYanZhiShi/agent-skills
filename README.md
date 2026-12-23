@@ -62,6 +62,8 @@ plugins/
 
 ## 维护约定
 
+修改后按[技能行为回归清单](tests/skill-scenarios.md)验证相关请求和副作用，脚本与插件的自动化检查命令见清单末尾。
+
 新增或修改技能时，先保证 `SKILL.md` frontmatter 中的 `name` 和 `description` 能准确覆盖触发场景，再维护正文流程，并同步更新 `SKILL.zh-Hans.md`。`description` 只描述何时使用该技能，不复述完整工作流，避免模型只看描述就跳过正文。
 
 `SKILL.md` 应保持精简，优先写核心判断、约束和执行步骤。长模板、详细示例、领域资料等内容放入 `references/`，并在 `SKILL.md` 中说明何时读取。
