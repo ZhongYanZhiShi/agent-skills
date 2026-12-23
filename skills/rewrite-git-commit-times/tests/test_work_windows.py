@@ -61,6 +61,14 @@ class WorkWindowTests(unittest.TestCase):
             preview = run()
             self.assertEqual(git("rev-parse", "result"), originals[-1])
             self.assertFalse(archive.exists())
+            self.assertEqual(preview["source_tip"], originals[-1])
+            self.assertEqual(preview["target_tip"], originals[-1])
+            self.assertEqual(preview["target_only_commits"], 0)
+            self.assertFalse(preview["requires_target_overwrite"])
+            self.assertEqual(preview["rebuilt_commits"], reused.count(False))
+            self.assertEqual(preview["changed_commits"], sum(
+                a != b for a, b in zip(source_dates, expected, strict=True)
+            ))
             self.assertEqual(preview["selected_commits"], len(originals))
             self.assertEqual(preview["first_result"], expected[0][1])
             self.assertEqual(preview["last_result"], expected[-1][1])
@@ -70,20 +78,24 @@ class WorkWindowTests(unittest.TestCase):
                 self.assertEqual(preview[key], moved)
             # The public summary shows the first and last committer times only.
             with patch.dict(os.environ, env, clear=True):
-                commits = rewrite.load_commits(repo, "source")
-            plan, *_ = rewrite.calculate_schedule(commits, rewrite.load_rules(rules))
+                commits = rewrite.load_commits(rewrite.Repository.discover(repo), "source")
+            plan, _ = rewrite.calculate_schedule(commits, rewrite.load_rules(rules))
             self.assertEqual([(a.isoformat(), c.isoformat()) for a, c in plan], expected)
 
-            applied = run("--apply")
+            applied = run("--apply", preview["preview_id"])
             for key in preview.keys() - {"mode"}:
                 self.assertEqual(applied[key], preview[key], key)
             results = git("rev-list", "--reverse", "result").splitlines()
             self.assertEqual(applied["new_tip"], results[-1])
+            self.assertEqual(preview["proposed_tip"], results[-1])
             self.assertEqual(git("rev-parse", "source"), originals[-1])
             rows = archive.read_text().splitlines()[2:]
+            parent = []
             for original, result, before, after, reuse, row in zip(
                 originals, results, source_dates, expected, reused, rows, strict=True
             ):
+                self.assertEqual(result, git("commit-tree", tree, *parent, "-m", "sample", dates=after))
+                parent = ["-p", result]
                 self.assertEqual(original == result, reuse)
                 # Some Git versions spell zero offset as Z. Keep all offset values intact.
                 stored = tuple(datetime.fromisoformat(field.replace("Z", "+00:00")).isoformat()

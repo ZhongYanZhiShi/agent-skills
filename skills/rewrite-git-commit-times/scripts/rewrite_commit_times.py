@@ -6,14 +6,16 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from itertools import pairwise
 from pathlib import Path
-from typing import TextIO
+from typing import Iterator, TextIO
 from zoneinfo import ZoneInfo
 
 
@@ -46,6 +48,7 @@ class Rules:
     scope: DateScope | None
     author_emails: frozenset[str]
     calendar_years: frozenset[int] | None
+    file_digest: str
 
     def is_workday(self, day: date) -> bool:
         if self.calendar_years is not None and day.year not in self.calendar_years:
@@ -130,15 +133,55 @@ class Commit:
     signed: bool
 
 
+@dataclass(frozen=True)
+class Repository:
+    path: Path
+    git_dir: Path
+    common_dir: Path
+    objects: Path
+    directory_ids: tuple[tuple[int, int], ...]
+
+    @classmethod
+    def discover(cls, path: Path) -> Repository:
+        # Refuse redirection, including quarantined objects inherited from a hook.
+        for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH", "GIT_NAMESPACE",
+                    "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE"):
+            if key in os.environ:
+                raise SystemExit(f"Unset {key} before using --repo. Review a new dry-run.")
+        output = subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
+             "--git-path", "objects"], cwd=path,
+        )
+        dirs = output.removesuffix(b"\n").split(b"\n")
+        if len(dirs) != 3:
+            raise SystemExit("Cannot identify repository directories unambiguously.")
+        git_dir, common, objects = (Path(os.fsdecode(line)).resolve(strict=True) for line in dirs)
+        stats = (p.stat() for p in (git_dir, common, objects))
+        return cls(path, git_dir, common, objects, tuple((s.st_dev, s.st_ino) for s in stats))
+
+    def environment(self, git_dir: Path | None = None) -> dict[str, str]:
+        # Pin every Git invocation even if a .git file is redirected during the run.
+        return os.environ | {
+            "LC_ALL": "C", "GIT_DIR": str(git_dir or self.git_dir),
+            "GIT_COMMON_DIR": str(self.common_dir), "GIT_OBJECT_DIRECTORY": str(self.objects),
+        }
+
+    def check_identity(self) -> None:
+        if self.discover(self.path) != self:
+            raise SystemExit("Repository changed. Review a new dry-run before applying.")
+
+
 def run_git(
-    repo: Path,
+    repo: Repository,
     args: list[str],
     *,
     input_bytes: bytes | None = None,
+    git_dir: Path | None = None,
 ) -> bytes:
     return subprocess.run(
         ["git", *args],
-        cwd=repo,
+        cwd=repo.path, env=repo.environment(git_dir),
         input=input_bytes,
         capture_output=True,
         check=True,
@@ -173,7 +216,8 @@ def expand_dates(values: list[object]) -> frozenset[date]:
 
 
 def load_rules(path: Path) -> Rules:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw_rules = path.read_bytes()
+    payload = json.loads(raw_rules.decode("utf-8"))
     timezone = ZoneInfo(payload["timezone"])
     holidays = expand_dates(payload.get("holidays", []))
     workdays = expand_dates(payload.get("workdays", []))
@@ -253,10 +297,11 @@ def load_rules(path: Path) -> Rules:
         scope,
         author_emails,
         calendar_years,
+        hashlib.sha256(raw_rules).hexdigest(),
     )
 
 
-def parse_commit(repo: Path, oid: str) -> Commit:
+def parse_commit(repo: Repository, oid: str) -> Commit:
     raw = run_git(repo, ["cat-file", "commit", oid])
     header, message = raw.split(b"\n\n", 1)
     header_names = {
@@ -336,27 +381,68 @@ def metadata_digest(commit: Commit) -> str:
     return digest.hexdigest()
 
 
-def checked_out_refs(repo: Path) -> set[str]:
-    output = run_git(repo, ["worktree", "list", "--porcelain"]).decode()
-    return {
-        line.removeprefix("branch ")
-        for line in output.splitlines()
-        if line.startswith("branch ")
-    }
-
-
-def normalize_target(repo: Path, target: str) -> str:
+def normalize_target(repo: Repository, target: str) -> str:
     name = target.removeprefix("refs/heads/")
     run_git(repo, ["check-ref-format", "--branch", name])
     ref = run_git(
         repo, ["rev-parse", "--verify", "--symbolic-full-name", f"refs/heads/{name}"]
     ).decode().strip()
-    if not ref.startswith("refs/heads/"):
-        raise ValueError("target must resolve to an existing local branch")
+    if ref != f"refs/heads/{name}":
+        raise SystemExit("Use separate source and target refs. The target must be a direct local branch.")
     return ref
 
 
-def load_commits(repo: Path, source: str) -> list[Commit]:
+def ref_chain(repo: Repository, ref: str, resolved: str, git_dir: Path | None = None) -> tuple[str, ...]:
+    refs = [ref]
+    while ref != resolved:
+        ref = run_git(repo, ["symbolic-ref", "--no-recurse", ref], git_dir=git_dir).decode().strip()
+        if ref in refs:
+            raise SystemExit("Symbolic ref cycle. Review a new dry-run.")
+        refs.append(ref)
+    return tuple(refs)
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    refs: tuple[str, ...]
+    oid: str
+
+    @classmethod
+    def resolve(cls, repo: Repository, name: str) -> Source:
+        # Git can return success with an empty symbolic name for both ambiguous
+        # refs and revision expressions. Only a complete object ID can be unbound.
+        query = subprocess.run(
+            ["git", "-c", "core.warnAmbiguousRefs=true", "rev-parse", "--verify",
+             "--symbolic-full-name", "--end-of-options", name],
+            cwd=repo.path, env=repo.environment(), capture_output=True,
+        )
+        if b"ambiguous" in query.stderr:
+            raise SystemExit("Source is ambiguous. Use a fully qualified ref or commit ID.")
+        if query.returncode:
+            raise SystemExit("Cannot resolve source. Use an existing ref or full commit ID.")
+        resolved = query.stdout.decode().strip()
+        oid = run_git(repo, ["rev-parse", "--verify", "--end-of-options", resolved or name]).decode().strip()
+        if not resolved:
+            if name.lower() != oid:
+                raise SystemExit("Use a named source ref, HEAD or full commit ID, not a revision expression.")
+            return cls(name, (), oid)
+
+        # Keep the spelling before dereferencing too. An alias or HEAD may
+        # switch to a different branch without changing the original branch.
+        ref = "HEAD"
+        if name != "HEAD":
+            choices = {name, f"refs/{name}", f"refs/heads/{name}", f"refs/tags/{name}",
+                       f"refs/remotes/{name}", f"refs/remotes/{name}/HEAD"}
+            matches = run_git(repo, ["for-each-ref", "--format=%(refname)", "--", *choices])
+            exact = choices.intersection(matches.decode().splitlines())
+            if len(exact) != 1:
+                raise SystemExit("Use an unambiguous source ref, HEAD or full commit ID.")
+            ref, = exact
+        return cls(name, ref_chain(repo, ref, resolved), oid)
+
+
+def load_commits(repo: Repository, source: str) -> list[Commit]:
     if run_git(repo, ["rev-parse", "--is-shallow-repository"]).strip() == b"true":
         raise ValueError(
             "shallow repository is not supported; use complete history before "
@@ -378,7 +464,7 @@ def load_commits(repo: Path, source: str) -> list[Commit]:
 def calculate_schedule(
     commits: list[Commit],
     rules: Rules,
-) -> tuple[list[tuple[datetime, datetime]], int, int, int, int]:
+) -> tuple[list[tuple[datetime, datetime]], dict[str, int]]:
     schedule = []
     previous_selected_author = None
     previous_selected_committer = None
@@ -386,7 +472,8 @@ def calculate_schedule(
     changed_author = 0
     changed_committer = 0
     signature_loss = 0
-    chain_changed = False
+    changed = 0
+    rebuilt = 0
 
     for commit in commits:
         if rules.selects(commit):
@@ -405,50 +492,51 @@ def calculate_schedule(
         committer_changed = committer.timestamp() != commit.committer_date.timestamp()
         changed_author += author_changed
         changed_committer += committer_changed
-        chain_changed = chain_changed or author_changed or committer_changed
-        if commit.signed and chain_changed:
-            signature_loss += 1
+        if author_changed or committer_changed:
+            changed += 1
+        if changed:
+            rebuilt += 1
+            signature_loss += commit.signed
         schedule.append((author, committer))
 
-    return schedule, selected, changed_author, changed_committer, signature_loss
-
-
-def create_commit(
-    repo: Path,
-    source: Commit,
-    parent: str | None,
-    author: datetime,
-    committer: datetime,
-) -> str:
-    if (
-        source.parent == parent
-        and source.author_date.timestamp() == author.timestamp()
-        and source.committer_date.timestamp() == committer.timestamp()
-    ):
-        return source.oid
-    args = ["commit-tree", source.tree]
-    if parent:
-        args.extend(["-p", parent])
-    env = os.environ | {
-        "GIT_AUTHOR_NAME": source.author_name,
-        "GIT_AUTHOR_EMAIL": source.author_email,
-        "GIT_AUTHOR_DATE": format_git_date(author),
-        "GIT_COMMITTER_NAME": source.committer_name,
-        "GIT_COMMITTER_EMAIL": source.committer_email,
-        "GIT_COMMITTER_DATE": format_git_date(committer),
+    return schedule, {
+        "selected_commits": selected,
+        "changed_commits": changed,
+        "rebuilt_commits": rebuilt,
+        "changed_author_dates": changed_author,
+        "changed_committer_dates": changed_committer,
+        "signatures_invalidated": signature_loss,
     }
-    return (
-        subprocess.run(
-            ["git", *args],
-            cwd=repo,
-            env=env,
-            input=source.message,
-            capture_output=True,
-            check=True,
+
+
+def prepare_commits(
+    repo: Repository,
+    commits: list[Commit],
+    schedule: list[tuple[datetime, datetime]],
+    rebuilt: int,
+) -> tuple[str, dict[str, bytes]]:
+    """Ask Git to hash the exact unsigned objects without writing them."""
+    objects = {}
+    if not rebuilt:
+        return commits[-1].oid, objects
+    first = len(commits) - rebuilt
+    parent = commits[first].parent
+    for index in range(first, len(commits)):
+        source = commits[index]
+        author, committer = schedule[index]
+        header = f"tree {source.tree}\n"
+        if parent:
+            header += f"parent {parent}\n"
+        header += (
+            f"author {source.author_name} <{source.author_email}> {int(author.timestamp())} {author:%z}\n"
+            f"committer {source.committer_name} <{source.committer_email}> "
+            f"{int(committer.timestamp())} {committer:%z}\n\n"
         )
-        .stdout.decode()
-        .strip()
-    )
+        data = header.encode() + source.message
+        parent = run_git(repo, ["hash-object", "-t", "commit", "--stdin"], input_bytes=data).decode().strip()
+        objects[parent] = data
+    assert parent is not None
+    return parent, objects
 
 
 def write_map(
@@ -479,8 +567,83 @@ def write_map(
     output.write("\n".join(lines) + "\n")
 
 
+def worktree_heads(repo: Repository, target_ref: str) -> dict[Path, tuple[str, tuple[str, ...]]]:
+    """Include HEAD's intermediate aliases as well as its final branch."""
+    records = run_git(repo, ["worktree", "list", "--porcelain", "-z"])
+    heads = {}
+    for index, record in enumerate(records.rstrip(b"\0").split(b"\0\0")):
+        fields = dict(field.partition(b" ")[::2] for field in record.split(b"\0"))
+        if b"bare" in fields:
+            continue
+        branch = fields.get(b"branch", b"").decode()
+        if branch == target_ref:
+            raise SystemExit(f"target branch is checked out in a worktree: {target_ref}")
+        git_dir = repo.common_dir
+        if index:
+            linked = Repository.discover(Path(os.fsdecode(fields[b"worktree"])))
+            git_dir = linked.git_dir
+            if linked.common_dir != repo.common_dir or git_dir in heads:
+                raise SystemExit("Worktree registration changed. Check worktrees before retrying.")
+        refs = ref_chain(repo, "HEAD", branch or "HEAD", git_dir)
+        heads[git_dir] = fields[b"HEAD"].decode(), refs
+    return heads
+
+
+@contextmanager
+def prepared_refs(
+    repo: Repository, git_dir: Path, commands: str,
+) -> Iterator[subprocess.Popen[bytes]]:
+    """Hold Git's locks through the final identity checks. Only an explicit commit writes refs."""
+    args = ["git", "update-ref", "--no-deref", "-z", "--stdin", "-m",
+            "rewrite selected commit times into work windows"]
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        args, cwd=repo.path, env=repo.environment(git_dir),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
+    ) as process:
+        assert process.stdin and process.stdout
+        try:
+            process.stdin.write(f"start\0{commands}prepare\0".encode())
+            process.stdin.flush()
+            if process.stdout.readline() != b"start: ok\n" or process.stdout.readline() != b"prepare: ok\n":
+                process.communicate()
+                errors.seek(0)
+                raise SystemExit(errors.read().decode(errors="replace").strip() or "Cannot prepare ref update.")
+            yield process
+        finally:
+            if process.poll() is None:
+                process.communicate(b"abort\0")
+
+
+def commit_refs(process: subprocess.Popen[bytes]) -> None:
+    reply, _ = process.communicate(b"commit\0")
+    if process.returncode or reply.strip() != b"commit: ok":
+        raise RuntimeError(f"Git did not confirm the commit (exit {process.returncode})")
+
+
+def remove_owned_file(path: Path, identity: os.stat_result) -> None:
+    try:
+        if os.path.samestat(identity, path.lstat()):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def lock_index(directory: Path, locks: ExitStack) -> None:
+    # git switch updates the index and files before locking HEAD. Reserve the
+    # index first so a competing checkout cannot leave a half-switched tree.
+    if (directory / "index").is_symlink():
+        raise SystemExit("Cannot safely lock a symlinked worktree index.")
+    path = directory / "index.lock"
+    try:
+        with path.open("xb") as lock:
+            locks.callback(remove_owned_file, path, os.fstat(lock.fileno()))
+    except FileExistsError:
+        raise SystemExit(f"Worktree index already locked: {path}. Branches unchanged.") from None
+
+
 def update_target_with_map(
-    repo: Path,
+    repo: Repository,
+    source: Source,
     target_ref: str,
     old_target: str,
     new_tip: str,
@@ -504,23 +667,36 @@ def update_target_with_map(
     try:
         with mapping:
             write_map(mapping, old_target, rows)
-        retain_on_error = True
-        result = subprocess.run(
-            ["git", "update-ref", "-z", "--stdin", "-m", "rewrite selected commit times into work windows"],
-            cwd=repo, input=f"update {target_ref}\0{new_tip}\0{old_target}\0".encode(),
-            env=os.environ | {"LC_ALL": "C"}, capture_output=True,
-        )
-        if result.returncode:
-            reason = result.stderr.decode(errors="replace").strip()
-            # shortcut: match Git's C-locale lock refusal until all supported versions offer structured rejections.
-            refusal = f"fatal: cannot lock ref '{target_ref}':"
-            fatal = next(
-                (line for line in reversed(reason.splitlines()) if line.startswith("fatal: ")), ""
-            )
-            if result.returncode == 128 and fatal.startswith(refusal):
-                retain_on_error = False
-                raise SystemExit(reason)
-            raise RuntimeError(reason or f"Git exited with status {result.returncode}")
+        heads = worktree_heads(repo, target_ref)
+        transaction = f"update {target_ref}\0{new_tip}\0{old_target}\0"
+        checks = {ref: source.oid for ref in source.refs if ref != "HEAD"}
+        if source.refs == ("HEAD",) and repo.git_dir not in heads:
+            checks["HEAD"] = source.oid  # detached HEAD in a bare repository
+        for oid, refs in heads.values():
+            for alias in refs[1:-1]:
+                checks.setdefault(alias, oid)
+        for ref, oid in checks.items():
+            transaction += f"verify {ref}\0{oid}\0"
+        with ExitStack() as locks:
+            for directory in heads:
+                lock_index(directory, locks)
+            for directory, (oid, refs) in heads.items():
+                verify = (f"verify HEAD\0{oid}\0" if oid.strip("0")
+                          else f"symref-verify HEAD\0{refs[-1]}\0")
+                if directory != repo.common_dir:
+                    # Git rejects worktrees/<id>/HEAD in update-ref transactions.
+                    locks.enter_context(prepared_refs(repo, directory, verify))
+                elif len(refs) == 1 or refs[1] not in checks:
+                    # Git already locks HEAD when verifying its referent.
+                    transaction += verify
+            pending = locks.enter_context(prepared_refs(repo, repo.common_dir, transaction))
+            repo.check_identity()
+            # An old-OID check alone accepts a new symbolic ref at the same commit.
+            normalize_target(repo, target_ref)
+            if Source.resolve(repo, source.name) != source or worktree_heads(repo, target_ref) != heads:
+                raise SystemExit("Source or worktree changed. Review a new dry-run before applying.")
+            retain_on_error = True
+            commit_refs(pending)
     except BaseException as error:
         if retain_on_error:
             raise SystemExit(
@@ -528,11 +704,7 @@ def update_target_with_map(
                 f"map={map_path.absolute()}\ntarget={target_ref}\n"
                 f"previous_target={old_target}\nnew_tip={new_tip}"
             ) from error
-        try:
-            if os.path.samestat(identity, map_path.lstat()):
-                map_path.unlink()
-        except FileNotFoundError:
-            pass
+        remove_owned_file(map_path, identity)
         raise
     return map_path
 
@@ -551,6 +723,7 @@ def self_test() -> None:
         DateScope(date(2026, 1, 1), date(2026, 1, 31)),
         frozenset({"*"}),
         frozenset({2026}),
+        "fixture",
     )
     assert rules.is_allowed(datetime.fromisoformat("2026-01-04T10:00:00+08:00"))
     assert not rules.is_allowed(datetime.fromisoformat("2026-01-01T10:00:00+08:00"))
@@ -597,20 +770,47 @@ def self_test() -> None:
         rules_path.write_text(json.dumps(rules_payload))
         command = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo),
                    "--rules", str(rules_path)]
-        apply_command = [*command, "--source", "source", "--target", "result", "--apply"]
+        preview_command = [*command, "--source", "source", "--target", "result"]
+
+        def reviewed(cmd: list[str]) -> list[str]:
+            preview = json.loads(subprocess.check_output(cmd, env=env))
+            return [*cmd, "--apply", preview["preview_id"]]
 
         def apply(*args: str) -> dict:
-            result = subprocess.run([*apply_command, *args], env=env, capture_output=True, text=True)
+            result = subprocess.run([*reviewed(preview_command), *args], env=env, capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout)
 
         for source, target in (("source", "source"), ("alias", "source"), ("source", "alias")):
             result = subprocess.run(
-                [*command, "--source", source, "--target", target, "--apply"],
+                [*command, "--source", source, "--target", target, "--apply", "invalid"],
                 env=env, capture_output=True, text=True,
             )
             assert result.returncode != 0 and "source and target" in result.stderr
             assert git("rev-parse", "source").decode() == oid
+
+        def expect_refusal(cmd: list[str], reason: str) -> None:
+            path = repo / "refused.tsv"
+            refs, objects = git("show-ref"), git("count-objects", "-v")
+            result = subprocess.run([*cmd, "--map", str(path)], env=env, capture_output=True, text=True)
+            assert result.returncode and reason in result.stderr, result.stderr
+            assert git("show-ref") == refs and git("count-objects", "-v") == objects
+            assert not path.exists()
+
+        competing_tip = git("hash-object", "-t", "commit", "-w", "--stdin",
+                            input_bytes=header + b"\nconcurrent update\n").decode()
+        git("update-ref", "refs/heads/result", competing_tip, oid)
+        expect_refusal(reviewed(preview_command), "--allow-target-overwrite")
+        git("update-ref", "refs/heads/result", oid, competing_tip)
+        git("update-ref", "refs/tags/source", competing_tip)
+        expect_refusal(preview_command, "ambiguous")
+        git("update-ref", "-d", "refs/tags/source", competing_tip)
+
+        signed = git("hash-object", "-t", "commit", "-w", "--stdin",
+                     input_bytes=header + b"gpgsig fixture\n continuation\n\nsigned\n").decode()
+        git("update-ref", "refs/heads/signed", signed)
+        signed_cmd = [*command, "--source", "signed", "--target", "result"]
+        expect_refusal(reviewed(signed_cmd), "--allow-signature-loss")
 
         first = apply()
         first_map = Path(first["map"])
@@ -619,6 +819,8 @@ def self_test() -> None:
         assert git("rev-parse", "result").decode() == new_tip != oid
         second = apply()
         second_map = Path(second["map"])
+        assert first["target_update"] == "rebuild" and second["target_update"] == "unchanged"
+        assert first["proposed_tip"] == second["proposed_tip"] == new_tip
         assert second["new_tip"] == new_tip == git("rev-parse", "result").decode()
         assert not first_map.samefile(second_map)
         assert first_map.parent.samefile(repo) and second_map.parent.samefile(repo)
@@ -641,31 +843,47 @@ def self_test() -> None:
         ]
 
         git("update-ref", "refs/heads/result", oid)
-        result = subprocess.run([*apply_command, "--map", str(first_map)], env=env, capture_output=True, text=True)
+        result = subprocess.run([*reviewed(preview_command), "--map", str(first_map)],
+                                env=env, capture_output=True, text=True)
         assert result.returncode != 0 and str(first_map) in result.stderr
         assert first_map.read_bytes() == original_map and git("rev-parse", "result").decode() == oid
 
-        competing_tip = git("hash-object", "-t", "commit", "-w", "--stdin",
-                            input_bytes=header + b"\nconcurrent update\n").decode()
+        expect_refusal([*preview_command, "--apply"], "preview_id")
+        saved = reviewed(preview_command)
+        for branch in ("source", "result"):
+            git("update-ref", f"refs/heads/{branch}", competing_tip, oid)
+            expect_refusal([*saved, "--allow-target-overwrite"], "Preview mismatch")
+            git("update-ref", f"refs/heads/{branch}", oid, competing_tip)
+        rules_path.write_text(json.dumps(rules_payload | {"holidays": ["2026-12-25"]}))
+        expect_refusal(saved, "Preview mismatch")
+        rules_path.write_text(json.dumps(rules_payload | {"work_windows": [{"start": "08:00", "end": "18:00"}]}))
+        git("update-ref", "refs/heads/result", competing_tip, oid)
+        preview = json.loads(subprocess.check_output(preview_command, env=env))
+        assert preview["changed_commits"] == 0 and preview["target_update"] == "move-to-source"
+        assert preview["target_only_commits"] == 1 and preview["requires_target_overwrite"]
+        expect_refusal([*preview_command, "--apply", preview["preview_id"]], "--allow-target-overwrite")
+        git("update-ref", "refs/heads/result", oid, competing_tip)
+        rules_path.write_text(json.dumps(rules_payload))
+
         def apply_with_fault(map_path: Path, fault: str) -> str:
-            run = subprocess.run
+            prepare, commit = prepared_refs, commit_refs
 
-            def run_with_fault(args, **options):
-                if args[:2] != ["git", "update-ref"]:
-                    return run(args, **options)
-                if fault == "conflict":
-                    run(["git", "update-ref", "refs/heads/result", competing_tip], cwd=repo, env=env, check=True)
-                result = run(args, **options)
+            def prepare_with_fault(*args):
+                if fault in ("source", "result"):
+                    git("update-ref", f"refs/heads/{fault}", competing_tip)
+                return prepare(*args)
+
+            def commit_with_fault(process):
+                commit(process)
                 if fault == "lost reply":
-                    result.check_returncode()
                     raise InterruptedError("lost update-ref reply after Git applied the update")
-                return result
 
-            argv = [*apply_command[1:], "--map", str(map_path)]
+            argv = [*reviewed(preview_command)[1:], "--map", str(map_path)]
             with (
                 patch.dict(os.environ, env, clear=True),
                 patch.object(sys, "argv", argv),
-                patch.object(subprocess, "run", run_with_fault),
+                patch(f"{__name__}.prepared_refs", prepare_with_fault),
+                patch(f"{__name__}.commit_refs", commit_with_fault),
             ):
                 try:
                     main()
@@ -675,10 +893,14 @@ def self_test() -> None:
             raise AssertionError(f"expected apply failure: {fault}")
 
         archive = repo / "archive.tsv"
-        diagnostic = apply_with_fault(archive, "conflict")
+        diagnostic = apply_with_fault(archive, "source")
+        assert competing_tip in diagnostic and oid in diagnostic, diagnostic
+        assert git("rev-parse", "result").decode() == oid and not archive.exists()
+        git("update-ref", "refs/heads/source", oid, competing_tip)
+        diagnostic = apply_with_fault(archive, "result")
         assert competing_tip in diagnostic and oid in diagnostic, diagnostic
         assert git("rev-parse", "result").decode() == competing_tip and not archive.exists()
-        assert Path(apply("--map", str(archive))["map"]) == archive
+        assert Path(apply("--allow-target-overwrite", "--map", str(archive))["map"]) == archive
         assert archive.read_text().splitlines()[0] == f"# previous_target={competing_tip}"
         assert git("rev-parse", "result").decode() == new_tip
 
@@ -689,7 +911,8 @@ def self_test() -> None:
                       f"previous_target={oid}", f"new_tip={new_tip}"):
             assert field in diagnostic, diagnostic
         assert git("rev-parse", "result").decode() == new_tip and archive.read_bytes() == original_map
-        result = subprocess.run([*apply_command, "--map", str(archive)], env=env, capture_output=True, text=True)
+        result = subprocess.run([*reviewed(preview_command), "--map", str(archive)],
+                                env=env, capture_output=True, text=True)
         assert result.returncode != 0 and str(archive) in result.stderr and archive.read_bytes() == original_map
 
         for extra in (b"x-review-marker keep-me\n", b"encoding ISO-8859-1\n"):
@@ -698,7 +921,7 @@ def self_test() -> None:
             git("update-ref", "refs/heads/custom", custom)
             before = git("rev-parse", "result")
             objects_before = git("count-objects", "-v")
-            for mode in ([], ["--apply"]):
+            for mode in ([], ["--apply", "invalid"]):
                 result = subprocess.run(
                     [*command, "--source", "custom", "--target", "result", *mode],
                     env=env, capture_output=True, text=True,
@@ -767,7 +990,7 @@ def self_test() -> None:
             refs_before = git("show-ref")
             objects_before = git("count-objects", "-v")
             existing_map = ["--map", str(first_map)]
-            for mode in ([], ["--apply"]):
+            for mode in ([], ["--apply", "invalid"]):
                 result = subprocess.run(calendar_command + existing_map + mode, env=env, capture_output=True, text=True)
                 assert result.returncode != 0, result.stdout
                 assert f"holiday calendar missing for year {missing_year}" in result.stderr, result.stderr
@@ -778,14 +1001,17 @@ def self_test() -> None:
             rules_path.write_text(json.dumps(rules_payload | {
                 "calendar_years": [2025, 2026, 2027], "holidays": ["2027-01-01"],
             }))
-            for mode in (existing_map, ["--apply"]):
-                result = subprocess.run(calendar_command + mode, env=env, capture_output=True, text=True)
-                assert result.returncode == 0, result.stderr
-                assert json.loads(result.stdout)["calendar_years"] == [2025, 2026, 2027]
-                if mode == existing_map:
-                    assert git("show-ref") == refs_before
-                    assert git("count-objects", "-v") == objects_before
-                    assert first_map.read_bytes() == original_map
+            preview = json.loads(subprocess.check_output(calendar_command + existing_map, env=env))
+            assert preview["calendar_years"] == [2025, 2026, 2027]
+            assert git("show-ref") == refs_before
+            assert git("count-objects", "-v") == objects_before
+            assert first_map.read_bytes() == original_map
+            result = subprocess.run(
+                [*calendar_command, "--apply", preview["preview_id"], "--allow-target-overwrite"],
+                env=env, capture_output=True, text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            assert json.loads(result.stdout)["calendar_years"] == [2025, 2026, 2027]
             assert git("show", "-s", "--format=%aI %cI", "result") == expected_dates
             assert git("rev-parse", "calendar").decode() == calendar_oid
 
@@ -794,11 +1020,13 @@ def self_test() -> None:
         ) + b"\nshallow fixture\n"
         child = git("hash-object", "-t", "commit", "-w", "--stdin", input_bytes=child_raw).decode()
         git("update-ref", "refs/heads/history", child)
+        git("update-ref", "refs/heads/result", new_tip)
         result = subprocess.run(
-            [*command, "--source", "history", "--target", "result", "--apply"],
+            reviewed([*command, "--source", "history", "--target", "result"]),
             env=env, capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
+        assert git("rev-parse", "result^").decode() == new_tip
         assert git("rev-list", "--count", "result") == b"2"
         assert git("rev-parse", "history").decode() == child
         shallow = repo / "shallow"
@@ -812,7 +1040,7 @@ def self_test() -> None:
                            "--rules", str(rules_path), "--map", str(shallow_map)]
         refs_before = git("-C", str(shallow), "show-ref")
         objects_before = git("-C", str(shallow), "count-objects", "-v")
-        for mode in ([], ["--apply"]):
+        for mode in ([], ["--apply", "invalid"]):
             result = subprocess.run(shallow_command + mode, env=env, capture_output=True, text=True)
             assert result.returncode != 0 and "shallow repository" in result.stderr, result.stderr
             assert git("-C", str(shallow), "show-ref") == refs_before
@@ -828,7 +1056,10 @@ def main() -> None:
     parser.add_argument("--target")
     parser.add_argument("--rules", type=Path)
     parser.add_argument("--map", dest="map_path", type=Path, help="new TSV path (default: unique temporary file)")
-    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--apply", metavar="PREVIEW_ID", nargs="?", const="",
+                        help="apply only the reviewed dry-run preview_id")
+    parser.add_argument("--allow-target-overwrite", action="store_true",
+                        help="approve replacing commits unique to the target")
     parser.add_argument("--allow-signature-loss", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
@@ -838,64 +1069,80 @@ def main() -> None:
         return
     if not all((args.repo, args.source, args.target, args.rules)):
         parser.error("--repo, --source, --target, and --rules are required")
+    if args.apply == "":
+        parser.error("--apply requires the preview_id from a reviewed dry-run. Run without --apply first.")
 
-    repo = args.repo.resolve()
-    run_git(repo, ["rev-parse", "--git-dir"])
+    repo = Repository.discover(args.repo.resolve())
     target_ref = normalize_target(repo, args.target)
-    source_ref = run_git(
-        repo, ["rev-parse", "--verify", "--symbolic-full-name", args.source]
-    ).decode().strip()
-    if source_ref == target_ref:
-        raise ValueError(
+    origin = Source.resolve(repo, args.source)
+    if target_ref in origin.refs:
+        raise SystemExit(
             "source and target resolve to the same ref; branches unchanged. "
             "Choose a separate target branch."
         )
-    old_target = run_git(repo, ["rev-parse", target_ref]).decode().strip()
-    commits = load_commits(repo, args.source)
+    source_tip = run_git(repo, ["rev-parse", "--verify", f"{origin.oid}^{{commit}}"]).decode().strip()
+    old_target = run_git(repo, ["rev-parse", "--verify", target_ref]).decode().strip()
+    commits = load_commits(repo, source_tip)
     rules = load_rules(args.rules)
-    (
-        schedule,
-        selected,
-        changed_author,
-        changed_committer,
-        signature_loss,
-    ) = calculate_schedule(commits, rules)
+    schedule, counts = calculate_schedule(commits, rules)
+    target_only = int(run_git(repo, ["rev-list", "--count", old_target, "--not", source_tip]))
+    new_tip, objects = prepare_commits(repo, commits, schedule, counts["rebuilt_commits"])
+    if not counts["selected_commits"]:
+        new_tip = old_target
+        target_update = "no-match"
+    elif old_target == new_tip:
+        target_update = "unchanged"
+    else:
+        target_update = "rebuild" if objects else "move-to-source"
+    # A previous rewrite may already be a prefix of the proposed chain.
+    requires_overwrite = old_target != new_tip and target_only > 0 and old_target not in objects
 
     summary = {
-        "mode": "apply" if args.apply else "dry-run",
         "source": args.source,
+        "source_tip": source_tip,
         "target": target_ref,
+        "target_tip": old_target,
+        "proposed_tip": new_tip,
+        "target_only_commits": target_only,
+        "target_update": target_update,
+        "requires_target_overwrite": requires_overwrite,
         "commits": len(commits),
-        "selected_commits": selected,
+        **counts,
         "date_scope": rules.describe_scope(),
         "calendar_years": (
             sorted(rules.calendar_years) if rules.calendar_years is not None else None
         ),
-        "changed_author_dates": changed_author,
-        "changed_committer_dates": changed_committer,
-        "signatures_invalidated": signature_loss,
-        "first_result": format_git_date(schedule[0][1]),
-        "last_result": format_git_date(schedule[-1][1]),
+        "first_result": format_git_date(schedule[0][1]) if counts["selected_commits"] else None,
+        "last_result": format_git_date(schedule[-1][1]) if counts["selected_commits"] else None,
     }
-    if not args.apply:
+    # The proposed tip binds the entire scheduled chain, including parent-only rebuilds.
+    snapshot = [vars(repo), origin.refs, origin.oid, rules.file_digest, summary]
+    preview_id = hashlib.sha256(json.dumps(snapshot, default=str).encode()).hexdigest()
+    summary["preview_id"] = preview_id
+    summary["mode"] = "dry-run" if args.apply is None else "apply"
+    if args.apply is None:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return
-    if not selected:
-        raise ValueError("no commits match date_scope and author_emails")
-    if target_ref in checked_out_refs(repo):
-        raise ValueError(f"target branch is checked out in a worktree: {target_ref}")
-    if signature_loss and not args.allow_signature_loss:
+    if args.apply != preview_id:
+        raise SystemExit("Preview mismatch: repository, source, target, rules or schedule changed. "
+                         "Branches unchanged. Review a new dry-run before applying.")
+    if not counts["selected_commits"]:
+        raise SystemExit("no commits match date_scope and author_emails. Branches unchanged.")
+    repo.check_identity()
+    worktree_heads(repo, target_ref)
+    if counts["signatures_invalidated"] and not args.allow_signature_loss:
         raise ValueError(
-            f"{signature_loss} signed commit(s) would lose signatures; "
+            f"{counts['signatures_invalidated']} signed commit(s) would lose signatures; "
             "re-run with --allow-signature-loss after explicit approval"
         )
 
-    parent = None
-    for source, (author, committer) in zip(commits, schedule, strict=True):
-        parent = create_commit(repo, source, parent, author, committer)
-
-    new_tip = parent
-    assert new_tip is not None
+    if requires_overwrite and not args.allow_target_overwrite:
+        raise SystemExit(f"{target_only} commit(s) unique to the target relative to the source. "
+                         "Branch unchanged. Pass --allow-target-overwrite only after explicit approval.")
+    for oid, data in objects.items():
+        written = run_git(repo, ["hash-object", "-w", "-t", "commit", "--stdin"], input_bytes=data)
+        if written.decode().strip() != oid:
+            raise RuntimeError("rewritten commit differs from preview")
     rebuilt = load_commits(repo, new_tip)
     if len(rebuilt) != len(commits):
         raise RuntimeError("rewritten commit count differs from source")
@@ -926,10 +1173,19 @@ def main() -> None:
     if missing:
         raise RuntimeError(f"rewritten history has missing objects: {missing}")
 
-    map_path = update_target_with_map(repo, target_ref, old_target, new_tip, args.map_path, rows)
+    map_path = update_target_with_map(
+        repo, origin, target_ref, old_target, new_tip, args.map_path, rows
+    )
     summary |= {"new_tip": new_tip, "map": str(map_path)}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
+    # Unwind the same lock and mapping cleanup as Ctrl+C on cancellation.
+    def interrupted(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, interrupted)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, interrupted)
     main()
