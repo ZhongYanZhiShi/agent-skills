@@ -1,23 +1,17 @@
 ---
 name: frontend-file-structure
-description: Use when Codex needs to plan, review, or refactor frontend project file structure for React, Vue, Next.js, Nuxt, Vite, Remix, or similar web apps. Applies to component folders, hooks or composables, helpers, utils, constants, pages or routes, stores, barrel exports, path aliases, colocation decisions, and framework-specific routing conventions.
+description: 用于决定 React 或 Vue 项目中的文件放置位置、评审模块边界或迁移目录结构，涵盖框架路由和导入约定。
 ---
 
 # Frontend File Structure
 
-## 总览
-
-使用这个技能为 React、Vue 及其上层框架项目建立清晰、可渐进迁移的文件结构。优先根据现有代码、框架约束和团队习惯做最小改动，而不是强行套用完整模板。
-
 ## 工作流
 
-先读取项目事实，再提出结构建议。至少检查 `package.json`、`src`、`app` 或 `pages` 目录、TypeScript 或构建配置、路由目录、状态管理目录、已有导入别名、测试目录和主要组件组织方式。
+只要求评审或建议时保持只读。用户明确要求实现、重构或迁移时才修改文件。
 
-先判断项目类型和框架约束。React 项目通常可从 `react`、`next`、`remix`、`react-router`、`.tsx`、`app` 或 `pages` 识别。Vue 项目通常可从 `vue`、`nuxt`、`@vitejs/plugin-vue`、`.vue`、`composables`、`views` 或 `pages` 识别。不要只凭单个文件名下结论；依赖、目录和入口文件要交叉验证。
-
-判断项目当前主要采用哪种组织方式：按文件类型分组、按领域或功能分组、框架约束分组，还是混合结构。保留已经一致且可维护的局部约定，只整理造成查找困难、重复导入、跨层引用混乱、组件目录膨胀或框架约定被绕开的部分。
-
-给出迁移方案时，先移动低风险、边界清楚的文件，再处理共享模块和别名。每一步都说明需要更新哪些导入路径、哪些测试或构建命令可以验证结果，以及如何回滚。
+- 单个文件的放置问题只检查实际调用方、相邻文件和相关框架约定。直接给出建议路径、调用依据和何时提升为共享模块，到此结束。
+- 评审模块或迁移项目时，结合 `package.json`、应用入口和目录确认框架，检查相关路由、状态、构建、导入别名、组件和测试。
+- 保留可维护的现有约定。只处理难以查找、重复导入、跨层依赖、组件目录过大或违反框架要求的问题。
 
 ## 推荐结构
 
@@ -38,39 +32,8 @@ src/
 
 不要提前创建空目录。只有当项目中已经出现对应职责的文件，或迁移步骤马上需要它时，才创建目录。
 
-## React 组件目录
-
-简单组件可以保留为单文件。复杂组件让目录表达组件名，局部文件使用最短且无歧义的名称：
-
-```text
-components/
-  FileViewer/
-    index.tsx
-    helpers.ts
-    types.ts
-    hook.ts
-```
-
-入口文件可直接实现组件；只有真实公共接口边界需要时才增加单独的 barrel。保留项目的命名或默认导出惯例，只暴露预期接口。
-
-私有子组件、hook、helper、类型和常量就近放置。外部调用者使用公共入口；不支持目录导入时写明文件名。全局可见符号仍保留必要上下文，例如 `FileViewer` 和 `useFileViewer`。
-
-## Vue 组件目录
-
-简单 Vue 组件可以保留为单个 `.vue` 文件。项目解析和自动导入规则支持时，复杂组件可使用简短的局部文件名：
-
-```text
-components/
-  FileViewer/
-    index.vue
-    helpers.ts
-    types.ts
-    composable.ts
-```
-
-使用显式 `.vue` 导入或现有自动导入约定。框架、工具或既有导入要求组件同名入口时，保留 `FileViewer.vue` 等名称。只有公共入口确实需要时才增加 `index.ts`，不为统一形式而添加。
-
-Vue 的组合式函数按项目约定放在组件目录内或 `composables`。只服务于一个组件的组合式函数留在组件目录内；被多个页面、组件或领域复用时再提升。Pinia store 通常放在 `stores`，但 Nuxt 项目要优先尊重 Nuxt 自动导入和目录约定。
+简单组件保留为单文件。拆分复杂组件时，按框架查看[组件目录示例](references/component-directories.zh-Hans.md)。
+保留既有公共入口、导出方式和解析规则，只暴露调用方需要的接口。
 
 ## 就近放置与提升
 
@@ -98,15 +61,8 @@ React Router、Vue Router、Vite、Next.js、Nuxt、Remix 等框架都有自己�
 
 在普通 Vite React 或 Vite Vue 项目中，`src/main.tsx`、`src/main.ts`、`src/App.tsx`、`src/App.vue` 和路由入口应保持清晰。若项目使用 `views` 表示路由页面，不要强行改成 `pages`；若项目已经稳定使用 `pages`，也不要仅因 Vue Router 示例常见 `views` 而迁移。
 
-## 输出要求
+## 评审与迁移交付
 
-给用户建议时，用用户的语言简洁说明以下内容：
-
-1. 当前观察：列出已读取的结构事实和主要痛点。
-2. 框架判断：说明项目是 React、Vue 或混合项目，并列出判断依据。
-3. 推荐结构：展示目标目录形态，只包含实际需要的目录。
-4. 迁移步骤：按低风险到高风险排序，说明导入更新范围。
-5. 验证命令：给出类型检查、测试、构建或 lint 命令。
-6. 风险与回滚：说明可能破坏的别名、循环依赖、默认导出、自动导入和框架约束，以及如何回退。
-
-如果用户只要求评审或建议，不要修改文件。只有用户明确要求实现、重构或迁移时，才执行文件编辑。
+评审时用用户的语言说明具体问题、框架依据和最小调整建议。整体迁移时再给出必要的目录树，
+先移动边界清晰的低风险文件，最后调整共享模块和别名。每步列出受影响的导入、验证命令和回滚办法。
+实际修改后运行相关类型检查、测试或构建，说明结果和未验证项。

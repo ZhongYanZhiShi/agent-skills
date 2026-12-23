@@ -1,23 +1,17 @@
 ---
 name: frontend-file-structure
-description: Use when Codex needs to plan, review, or refactor frontend project file structure for React, Vue, Next.js, Nuxt, Vite, Remix, or similar web apps. Applies to component folders, hooks or composables, helpers, utils, constants, pages or routes, stores, barrel exports, path aliases, colocation decisions, and framework-specific routing conventions.
+description: Use when deciding where frontend files belong, reviewing module boundaries, or migrating a React or Vue app's directory structure, including framework routing and import conventions.
 ---
 
 # Frontend File Structure
 
-## Overview
-
-Use this skill to create a clear, incrementally adoptable file structure for React, Vue, and their frameworks. Prefer minimal changes based on the existing code, framework constraints, and team conventions instead of imposing a complete template.
-
 ## Workflow
 
-Read project facts before recommending a structure. At minimum, inspect `package.json`; `src`, `app`, or `pages`; TypeScript or build configuration; routing and state-management directories; existing import aliases; tests; and the main component organization.
+Keep reviews and recommendations read-only. Edit only for explicit implementation, refactoring, or migration requests.
 
-Identify the project type and framework constraints. React projects can often be recognized through `react`, `next`, `remix`, `react-router`, `.tsx`, `app`, or `pages`. Vue projects can often be recognized through `vue`, `nuxt`, `@vitejs/plugin-vue`, `.vue`, `composables`, `views`, or `pages`. Do not conclude from one filename; cross-check dependencies, directories, and entry points.
-
-Determine whether the project primarily groups by file type, domain or feature, framework convention, or a hybrid. Preserve local conventions that are already consistent and maintainable. Reorganize only where navigation is difficult, imports are duplicated, layer boundaries are confused, component directories have become bloated, or framework conventions are being bypassed.
-
-For migration plans, move low-risk files with clear boundaries first, then address shared modules and aliases. For every step, identify imports to update, tests or builds that verify the change, and a rollback path.
+- For a placement question about one file, inspect its callers, neighboring files, and relevant framework conventions. Give the suggested path, the callers that justify it, and when to promote it to shared code. Stop there.
+- For module reviews or migrations, cross-check `package.json`, entry points, and directories. Inspect affected routes, state, build settings, import aliases, components, and tests.
+- Preserve maintainable local conventions. Address concrete navigation, duplication, dependency, component size, or framework problems.
 
 ## Recommended Structure
 
@@ -38,39 +32,9 @@ Put general UI reused across pages in `components`. Put React hooks shared by mu
 
 Do not create empty directories in advance. Create a directory only when matching files already exist or an immediate migration step needs it.
 
-## React Component Directories
-
-Simple components may remain single files. For complex components, let the directory carry the component name and use short, unambiguous local filenames:
-
-```text
-components/
-  FileViewer/
-    index.tsx
-    helpers.ts
-    types.ts
-    hook.ts
-```
-
-The entry file can implement the component directly; add a separate barrel only when a real public API boundary needs one. Preserve the project's named/default export convention and expose only the intended API.
-
-Keep private subcomponents, hooks, helpers, types, and constants local. External callers use the public entry, with an explicit filename when directory imports are unsupported. Keep necessary context in globally visible symbols such as `FileViewer` and `useFileViewer`.
-
-## Vue Component Directories
-
-Simple Vue components may remain single `.vue` files. A complex component can use short local filenames when the project resolver and auto-import rules support them:
-
-```text
-components/
-  FileViewer/
-    index.vue
-    helpers.ts
-    types.ts
-    composable.ts
-```
-
-Use explicit `.vue` imports or the existing auto-import convention. Preserve a component-named entry such as `FileViewer.vue` when framework, tooling, or established imports require it. Add `index.ts` only when the public entry needs it, not for uniformity.
-
-Place Vue composables inside the component directory or `composables` according to project convention. Keep a composable used by one component local; promote it only after multiple pages, components, or domains reuse it. Pinia stores usually belong in `stores`, but Nuxt auto-import and directory conventions take priority.
+Keep simple components in one file. When splitting a complex component, consult the matching
+[React](references/component-directories.md#react-component-directories) or [Vue](references/component-directories.md#vue-component-directories) example.
+Preserve public entries, exports, and resolver conventions. Expose only what callers need.
 
 ## Colocation and Promotion
 
@@ -98,15 +62,9 @@ In Nuxt, directories such as `pages`, `layouts`, `components`, `composables`, `p
 
 In standard Vite React or Vite Vue projects, keep `src/main.tsx`, `src/main.ts`, `src/App.tsx`, `src/App.vue`, and routing entry points clear. Do not rename stable `views` conventions to `pages`, or vice versa, merely because examples for another project use the other name.
 
-## Output
+## Reviews and Migrations
 
-Explain the following concisely in the user's language:
-
-1. Current observations: structural facts read and the main pain points.
-2. Framework assessment: React, Vue, or hybrid, with supporting evidence.
-3. Recommended structure: the target tree containing only directories that are actually needed.
-4. Migration steps: ordered from low to high risk, including affected imports.
-5. Verification commands: typecheck, tests, build, or lint.
-6. Risks and rollback: aliases, cycles, default exports, auto-imports, and framework constraints that could break, plus how to revert.
-
-If the user asks only for review or recommendations, do not edit files. Edit files only when the user explicitly requests implementation, refactoring, or migration.
+Report concrete problems, framework evidence, and minimal recommendations in the user's language.
+For a full migration, include the necessary target tree. Move low-risk files with clear boundaries first,
+then shared modules and aliases. Identify affected imports, checks, and rollback for each step.
+After edits, run relevant typechecks, tests, or builds and report results and gaps.
