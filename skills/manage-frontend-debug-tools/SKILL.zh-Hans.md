@@ -1,11 +1,6 @@
 ---
 name: manage-frontend-debug-tools
-description: >
-  自动识别 React、Next.js、Vue、Nuxt 和 Vite 项目，并比较、推荐、安装、更新、配置及验证项目本地调试包。
-  适用于会写入目标 package.json 的可复用工具，例如 React Doctor、React Grab、React Scan、
-  why-did-you-render、vite-plugin-vue-devtools、vue-tsc、查询 DevTools、Vitest UI、Playwright 或
-  Storybook。不包含浏览器扩展、独立应用、全局安装、框架自带面板，以及不会
-  持久化到项目的一次性包。
+description: 用于为 React、Vue、Next.js 或 Nuxt 项目选择、安装、配置或更新保留在 package.json 中的调试包。不含浏览器扩展、全局工具和一次性运行。
 ---
 
 # 管理前端调试工具
@@ -52,37 +47,14 @@ description: >
 
 ## 3. 将需求映射为包
 
-把请求或现象归类：
+用户只问现象或成因时，先依据代码和已有工具诊断。没有明确的调试工具需求时，不建议安装。
 
-- React 静态诊断；
-- 在页面点选 UI，并为开发者或 Agent 定位 React 源码；
-- 渲染性能或多余重渲染；
-- Vue 组件、响应式状态、事件、路由或源码检查；
-- Vue SFC 和模板类型诊断；
-- 查询缓存状态；
-- 交互式单元测试调试；
-- 可复现浏览器流程和 Trace；
-- 组件隔离、视觉或可访问性工作。
+需要选包或调整依赖时，按框架和需求读取[工具目录](references/tool-catalog.md)的相关章节。
+核对当前官方文档、Registry 元数据、兼容依赖和运行环境要求，以最新核验结果为准。
+优先复用已有的包，每类未满足的需求最多推荐一个包。
 
-提出建议或修改前读取[工具目录](references/tool-catalog.md)，只使用已识别框架和需求对应的部分。执行时核对
-当前官方文档、Registry 元数据、Peer Dependencies 和 Engines；当前证据优先于目录内容。
-
-比较工具时，只刷新入围仓库的 GitHub Stars：
-
-```sh
-node <skill-directory>/scripts/github-stars.mjs --json owner/repository ...
-```
-
-脚本不可用时查询 GitHub 官方 API 或仓库页面。记录日期，Monorepo 级数字标 `†`，无独立仓库或查询失败时填 `—`。
-仓库名格式错误时，脚本跳过该项请求并记录错误，继续查询其余仓库。任一项失败时退出码为 1，
-成功数字照常输出。所有名称均无效时，JSON 的 `repositories` 为空，`errors` 逐项列出原因。
-修正无效名称后，按需仅重试失败项。
-GitHub 响应字段异常时，该仓库计入错误。未知命令行选项会在查询前终止整条命令。
-含 URL 凭据、查询串、片段或百分号转义的输入只按序号报告错误。`--self-test` 须单独使用，混用时在查询前报错。
-Stars 只表示流行度，不代表兼容性或质量。
-
-优先复用已有且符合范围的包，否则每类实际需求最多推荐一个包。React 和 Vue 都没有必须安装的通用套餐；
-没有明确调试需求时，建议不安装。
+仅在比较候选包时按[查询说明](references/tool-catalog.md#refreshing-stars)刷新入围仓库的 Stars。
+Stars 反映流行度，兼容性和质量需要单独评估。
 
 ## 4. 安全安装或更新
 
@@ -91,14 +63,10 @@ Nuxt、Vite、Node.js 或包管理器；应选择兼容版本或报告约束。
 
 - 使用仓库现有包管理器和 workspace 语法。
 - 沿用项目现有依赖类型和版本范围风格。
-- React Grab 等脚手架先检查 `--help`，有预览时先预览，并确认结果把目标包保留在 `package.json`。
+- 脚手架先检查 `--help`，有预览时先预览，并确认结果把目标包保留在 `package.json`。
 - 更新时只点名所选包，不能运行无范围的 `update`、`upgrade` 或依赖重写。
 - 只有当前官方文档把重新运行脚手架定义为升级方式时才重跑。
 - 只接入让包可用所需的配置，面板和插桩只在开发环境启用。
-
-选择 React Doctor 时，仅为可复用、可固定版本的扫描把 `react-doctor` 安装为项目本地开发依赖，通过本地包
-执行器或 package script 运行普通扫描。除非用户另行扩大范围，否则不能运行 `react-doctor install`、
-`ci install` 或 Hooks 配置。
 
 每次包管理器或脚手架命令后都检查目标清单、锁文件和相关配置 diff。若出现无法解释的无关变动或兼容冲突，
 立即停止。
@@ -110,7 +78,8 @@ Nuxt、Vite、Node.js 或包管理器；应选择兼容版本或报告约束。
 1. 确认目标 workspace 能解析到预期包和版本，且清单已记录该包。
 2. 确认没有第二种锁文件、重复 Plugin、Provider、根包装、脚本或面板。
 3. 运行该包的本地 `--help`、诊断命令，或最近的受影响 typecheck、test、build。
-4. 对运行时面板或 Overlay，在可行时启动现有开发命令，确认应用能加载且工具能暴露目标信号。
+4. 对运行时面板或插桩，启动项目开发命令，确认应用可用且能看到目标信号。
+   另查生产入口或构建产物，确认生产环境未启用工具。区分静态检查和运行结果，标明未验证的一侧。
 5. 检查最终范围内 diff，确认没有升级无关包或框架。
 
 ## 输出

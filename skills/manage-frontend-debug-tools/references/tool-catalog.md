@@ -47,7 +47,7 @@ Do not install a baseline bundle merely because a framework was detected.
 
 | Priority | Need | Package | Project install / integration | Recommendation |
 | --- | --- | --- | --- | --- |
-| Need-based | Repeatable static code-health scans | [`react-doctor`](https://www.react.doctor/docs/reference/cli-reference) | Add as a development dependency and run the local binary or package script; never invoke its broad `install` path by default | Use only when a pinned, updateable project command is wanted; otherwise no persistent package is needed. |
+| Need-based | Repeatable static code-health scans | [`react-doctor`](https://www.react.doctor/docs/reference/cli-reference) | Add as a development dependency and run the local binary or package script. Require separate authorization for `react-doctor install`, `ci install`, or Git hook setup. | Use only when a pinned, updateable project command is wanted. |
 | Need-based | Select rendered UI and copy source context for an agent | [`react-grab`](https://www.react-grab.com/) | Run the official `grab` initializer, inspect its diff, and require `react-grab` to remain in the target manifest | Best match for agent-assisted UI work; keep the integration development-only. |
 | Need-based | Detect React render hot spots | [`react-scan`](https://github.com/aidenybai/react-scan) | Add as a development dependency and wire the smallest development-only integration, or use the official initializer | Add for a concrete performance problem, not every React project. |
 | Deep diagnosis | Explain which changing inputs trigger unnecessary renders | [`@welldone-software/why-did-you-render`](https://github.com/welldone-software/why-did-you-render) | Add as a development dependency and enable targeted development-only instrumentation | Use after a render problem is confirmed and its cause remains unclear. |
@@ -121,7 +121,14 @@ The script uses the public GitHub REST API and optionally reads `GITHUB_TOKEN` o
 cannot run, query official GitHub repository pages or API directly. Report the exact count and date;
 use `—` instead of an old estimate when current data cannot be verified. JSON output preserves
 successful `repositories` and lists per-repository `errors`; exit code 1 can mean partial failure.
-Keep successful results and retry only failed lookups when necessary.
+Keep successful results and retry only failed lookups when necessary. Mark monorepo counts with
+`†` and use `—` for packages without a dedicated repository or a verifiable count.
+
+Malformed names cause no request for that input. Invalid API fields also count as lookup errors.
+If all inputs fail, `repositories` is empty and `errors` has one entry per input. Use the input
+position to correct invalid paths or URLs containing credentials, queries, fragments, or percent
+escapes. Do not repeat private inputs in the report. Run `--self-test` alone. Unknown options or
+mixed self-test invocations stop before any lookup.
 
 ## Update Rules
 

@@ -1,12 +1,6 @@
 ---
 name: manage-frontend-debug-tools
-description: >
-  Detect React, Next.js, Vue, Nuxt, and Vite projects, then compare, recommend, install, update,
-  configure, and verify project-local debugging packages. Use for repeatable tools recorded in a
-  target package.json, such as React Doctor, React Grab, React Scan, why-did-you-render,
-  vite-plugin-vue-devtools, vue-tsc, query devtools, Vitest UI, Playwright, or Storybook. Excludes
-  browser extensions, standalone apps, global installs,
-  framework-bundled panels, and one-off packages that are not persisted in the project.
+description: Use when choosing, installing, configuring, or updating debugging packages retained in a React or Vue project's package.json, including Next.js and Nuxt. Exclude browser extensions, global tools, and one-off runs.
 ---
 
 # Manage Frontend Debug Tools
@@ -63,42 +57,16 @@ If no supported frontend is found, stop and report the evidence.
 
 ## 3. Match Need to Package
 
-Classify the request or symptom:
+For a symptom or cause alone, diagnose from the code and existing tools. Recommend no install
+without a stated need for tooling.
 
-- static React diagnostics;
-- selecting rendered UI and locating React source for a developer or agent;
-- render performance or unnecessary re-renders;
-- Vue components, reactivity, events, routing, or source inspection;
-- Vue SFC and template type diagnostics;
-- query-cache state;
-- interactive unit-test debugging;
-- reproducible browser flows and traces;
-- isolated component, visual, or accessibility work.
+Before recommending or changing packages, read the relevant framework and need in
+[the tool catalog](references/tool-catalog.md). Check current official docs, registry metadata,
+peer dependencies, and engine requirements. Current evidence overrides the catalog. Reuse an
+eligible package first, then recommend at most one package per unmet need.
 
-Read [the tool catalog](references/tool-catalog.md) before recommending or changing packages. Use only
-the detected framework and matching need. Verify current official docs, registry metadata, peer
-dependencies, and engine requirements at execution time; current evidence overrides the catalog.
-
-For comparisons, refresh GitHub Stars only for shortlisted repositories:
-
-```sh
-node <skill-directory>/scripts/github-stars.mjs --json owner/repository ...
-```
-
-If the script is unavailable, query the official GitHub API or repository pages. Record the query date,
-mark monorepo-level counts with `†`, and use `—` when no dedicated repository exists or a lookup fails.
-Malformed repository names produce individual errors before any request for those names. If any item
-fails, the script exits with code 1 and keeps successful counts. If all names are malformed, JSON
-contains an empty `repositories` array and one entry per input in `errors`. Retry only failed items
-after correcting invalid names. Invalid GitHub response fields also produce per-repository errors.
-Errors identify inputs containing URL credentials, query strings, fragments or percent escapes by
-position. Use `--self-test` alone. An unknown option or mixed self-test invocation stops the command
-before any lookup. Stars indicate popularity,
-not compatibility or quality.
-
-Prefer an existing eligible package. Otherwise recommend at most one package per distinct need. There
-is no universal React or Vue package bundle: if the project has no stated debugging need, recommend no
-installation.
+Only for comparisons, [refresh Stars](references/tool-catalog.md#refreshing-stars) for shortlisted
+repositories. Treat popularity separately from compatibility and quality.
 
 ## 4. Install or Update Safely
 
@@ -108,18 +76,13 @@ a compatible package version or report the constraint.
 
 - Use the repository's package manager and workspace syntax.
 - Add a project package with the same dependency type and version-range convention used by the project.
-- For scaffolders such as React Grab, inspect `--help`, use a preview when available, and require the
+- For scaffolders, inspect `--help`, use a preview when available, and require the
   result to retain the intended package in `package.json`.
 - For updates, name only the selected packages. Never run an unscoped `update`, `upgrade`, or dependency
   rewrite.
 - Re-run an initializer only when current official docs define it as the supported update path.
 - Wire only the configuration required to expose the package. Keep panels and instrumentation
   development-only.
-
-When React Doctor is selected, install `react-doctor` as a project-local development dependency only
-for repeatable, versioned scans. Run its scan command through the local package runner or a package
-script. Never run `react-doctor install`, `ci install`, or hook setup unless the user separately expands
-the scope.
 
 After each package-manager or initializer command, inspect the target manifest, lockfile, and relevant
 configuration diff. Stop on unexplained unrelated churn or compatibility conflicts.
@@ -132,8 +95,9 @@ Run the smallest checks that prove the change:
    manifest.
 2. Confirm no second lockfile, duplicate plugin, provider, wrapper, script, or panel was created.
 3. Run the package's local `--help`, diagnostic command, or nearest affected typecheck, test, or build.
-4. For a runtime panel or overlay, start the existing development command and verify the app loads and
-   the tool exposes the intended signal when practical.
+4. For panels or instrumentation, run the development command and verify the app loads and exposes
+   the intended signal. Separately check the production entry or build output for disabled tooling.
+   Distinguish static checks from runtime observations and flag any unverified side.
 5. Inspect the final scoped diff and confirm no unrelated package or framework was upgraded.
 
 ## Output
