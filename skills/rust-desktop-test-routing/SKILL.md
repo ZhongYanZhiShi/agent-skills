@@ -20,7 +20,9 @@ Read project instructions, manifests, affected files, existing tests, workspace 
 | Desktop-native integration | OS/runtime behavior: IPC, WebView initialization, filesystem, database persistence, dialogs, menus, tray, windows, lifecycle, restart recovery, single-instance, event loop, native input or rendering | A native harness, integration test driving the real runtime, or actual desktop execution exercising the behavior |
 | Mixed | More than one category | Separate evidence for each owning layer; one passing layer does not close the others |
 
-For browser acceptance, confirm the project already uses that tooling for this purpose and that the affected behavior is browser-complete. Browser results may supplement native integration evidence but cannot replace it. If the required execution path is unavailable, report that behavior as **blocked** or **unverified**.
+For browser acceptance, confirm the project already uses that tooling for this purpose and that the affected behavior is browser-complete. Browser results may supplement native integration evidence but cannot replace it.
+
+If no test covers a behavior, run the smallest authorized check on its owning layer. If the required path cannot run, mark that behavior **blocked** or **unverified** and name the missing evidence.
 
 ## Report
 
