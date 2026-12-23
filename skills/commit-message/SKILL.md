@@ -5,36 +5,26 @@ description: Use when the user asks to commit changes, run git commit, generate 
 
 # Commit Message
 
-Generate Conventional Commits that follow the project's language conventions, defaulting to Simplified Chinese when the language cannot be determined. Generate a message only by default; run `git commit` only when the user explicitly asks. Preserve unrelated dirty-worktree changes and split commits by atomic intent.
+## Mode and Scope
 
-## Mode Gate
+- Default to `MESSAGE`. Generate Conventional Commit text without changing Git state. For investigation alone, report the result and stop.
+- Use `COMMIT` only for an explicit local commit request. For `REVERT`, likewise distinguish a message request from authorization to revert.
+- Push, force-push, reset, stash pop, and file deletion each require explicit authorization.
 
-Determine the user's intent first:
+Read the full supplied patch or requested scope first. For repository context, use these queries as needed. Skip unrelated worktree content for staged-only requests.
 
-- `MESSAGE`: generate a message without changing Git state.
-- `COMMIT`: stage and commit local changes, optionally as multiple atomic groups.
-- `REVERT`: generate or execute a `revert` commit.
-
-Do not commit, push, force-push, reset, pop a stash, delete files, or bypass hooks unless the user explicitly requests the corresponding action. For investigation-only requests, report the result and stop.
-
-## Collect Facts
-
-Read these facts in parallel when possible:
+For explicit filenames, run from the repository root. Pass each repo-relative path separately after `--`, quote it for the shell and use `git --literal-pathspecs` for every path-limited check, stage and commit. Quoting alone lets Git expand names like `list[1].tsx`. Stop if the resulting paths exceed the requested scope.
 
 ```bash
 git rev-parse --show-toplevel
 git status --short
-git diff --cached --stat
 git diff --cached
-git diff --stat
 git diff
 git branch --show-current
-git log -30 --no-merges --pretty=format:'%h%x09%s'
+git log -30 --no-merges --oneline
 ```
 
-From the repository root to the current directory, read applicable `AGENTS.md` files. Inspect existing `CONTRIBUTING*`, `README*`, `.github` documentation, and commit configuration for explicit commit-language rules. Do not infer the commit language from the technology stack or the language used in ordinary documentation.
-
-A failed query means only that the fact is unavailable; it proves nothing. Read the full diff, not only filenames.
+Check applicable `AGENTS.md`, contributing guides, README, `.github` docs, and commit configuration for explicit language rules. Technology and prose language alone prove no convention. Report missing required facts if queries fail. Never infer an empty diff from failure.
 
 ## Choose the Language
 
@@ -49,49 +39,34 @@ Explicit project rules override historical convention. Use the chosen language f
 
 ## MESSAGE Mode
 
-When the index contains changes, use staged changes as the only source. Mention unstaged and untracked files only as risks; do not include them in the message.
+Use the requested patch or scope. Otherwise use only staged changes. Consult unstaged diffs and relevant untracked files only if the index is empty and the user did not restrict the source to staged content. If the requested scope is empty, say so and stop.
 
-When the index is empty:
-
-- If the user asks only for a message, it may be based on the unstaged diff. The final output must still contain only the commit message.
-- If `??` untracked files exist, read relevant content or confirm whether it belongs in the analysis.
-- If the user asks to commit, enter `COMMIT` mode and stage only the requested scope.
-
-Check whether the diff contains independent intents. When it can be split, generate one candidate message per atomic group without analysis, numbering, or headings. If the user explicitly requests one commit, choose the dominant intent for the header and put only necessary secondary details in the body.
-
-Before returning, verify that the type is accurate, the scope is necessary and specific, the subject names a concrete behavior visible in the diff, the body and footer appear only when needed, and no AI or tool attribution is present.
+Generate one candidate per independently reversible intent. If the user requests a single message, use the dominant intent for the header and include only essential secondary details in the body. Check the type, scope, and actual behavior. Omit unrelated content, private data, and tool attribution.
 
 ## COMMIT Mode
 
-Commit only changes requested by the user and preserve unrelated dirty-worktree changes. Include all current changes only when the user gives a clear scope such as “commit everything.”
+Choose the content before grouping. Preserve unrelated index and worktree changes.
 
-Atomic grouping:
+- **Entire staged snapshot** — commit the current index as one unit unless the user requests a split. Skip staging. If empty, stop unless an empty commit was explicitly requested. Never substitute worktree changes.
+- **Staged versions of specific paths** — stop if the selection has no staged changes. When other paths are staged, isolate the selected index entries using the [partial index procedure](references/partial-index.md). Never re-add these files or use a path-limited commit, which would read their worktree contents.
+- **Entire specified files** — first stage explicitly included new files with `git --literal-pathspecs add -- <paths>`. Include both sides of a rename. When unrelated changes are staged, review the full diff from HEAD and use `git --literal-pathspecs commit --only ... -- <paths>`.
+- **Current task** — stage only requested paths or hunks. Use `git --literal-pathspecs add -p -- <paths>` or the `-e` option to separate mixed edits. Isolate any unrelated staged content. Include all changes only on a clear request.
 
-- Group by behavior, module, and independent reversibility. Separate unrelated features, configuration, documentation, and test-only changes by default.
-- Treat roadmap, milestone, phase, sprint, and ticket labels as coordination metadata, not atomic intent. Name and split groups by the concrete behavior they deliver.
-- Keep implementation with tests that directly verify it.
-- Keep generated files with the source changes that produce them unless the user explicitly excludes them.
-- Do not hide failed, unrelated, or unexplained changes in a broad commit.
+Within that scope, group by independently reversible behavior. Keep directly related tests and generated artifacts with their source unless excluded. The exact snapshot takes precedence over automatic splitting. Otherwise separate independent changes regardless of plans, phases, or ticket labels. Ask only when the intended scope cannot be established safely.
 
-Execution:
+For each commit:
 
-1. Divide the full diff into atomic groups. If the boundary cannot be determined safely, ask the user.
-2. Stage each group by path or hunk without including unrelated files. When one file contains multiple intents, prefer `git add -p <file>`; if a hunk still mixes intents, use `git add -e` or split the edit instead of forcing one commit.
-3. Read the full staged patch with `git diff --cached` and confirm it contains only the current group. After partial staging, also read `git diff` to check that the staged change works independently of the remaining edits.
-4. Review the current group’s full staged diff. Use a suitable review skill if available, or review the patch directly. Check whether the implementation meets the request and whether it introduces incorrect behavior, security issues, or data loss. Trace affected callers and failure paths as needed, and use focused checks to verify suspected regressions. If the patch introduces a concrete defect, hold the commit and identify the location, trigger, and impact. Fix it when the task authorizes a repair. Whenever the index changes, review the updated patch before committing.
-5. Generate a Conventional Commit using the language rules above. Apply the sensitive-information check below to the staged group and the proposed message.
-6. Use `git diff --cached --quiet` to detect an empty index. Do not create an empty commit unless the user explicitly requests `--allow-empty`.
-7. Use `git commit -m` for a single line. For multiline messages, write a temporary file outside the repository and use `git commit -F <file>`.
-8. After committing, inspect `git log -1 --oneline`.
-9. Report the review outcome, commit hash, message, and any files still uncommitted.
-
-Never use `--no-verify` or push automatically. Store temporary commit-message files outside the repository and remove them after the commit.
+1. Review the entire proposed patch and remaining diff. For an index commit use `git diff --cached` in the selected index. For a path-limited commit use `git --literal-pathspecs diff HEAD -- <paths>`. Check the selected version of each file, including binary content. Verify the group works independently, trace affected callers and failure paths, and check for regressions, security issues and data loss. A broader working-tree review alone is insufficient.
+2. If a concrete defect is found, hold the commit and report its location, trigger and impact. Repair only when authorized. Repeat the review whenever the candidate changes.
+3. Generate the message and check it and the patch for sensitive information. Check for an empty candidate with the corresponding diff's `--quiet` option (0 empty, 1 changed, any other result is an error). Require explicit `--allow-empty` authorization for empty commits.
+4. Commit the reviewed content using `-m` for a single line or `-F` with a temporary file outside the repository for multiple lines. Never bypass hooks or push automatically. Remove only your temporary files.
+5. Inspect the actual commit with `git show -1` and compare it with the intended patch and message. Recheck the original index, remaining diff and status. Report discrepancies before continuing. Give the review result, hash, message and remaining changes.
 
 ## Sensitive Information
 
 Before creating each commit, including a revert, inspect the paths, content, and commit message it will introduce. Look for home-directory paths containing a real username, personal contact or account details, passwords, tokens, and private keys. Inspect newly added or changed screenshots, logs, and exports when the staged text diff does not show their contents. Distinguish real data from placeholders, public project contacts, and sensitive values being removed.
 
-If an item appears to expose private data, hold the commit and report its category and a redacted location. Within the authorized scope, replace it with a relative path or placeholder, or leave the affected hunk out if the commit still works independently. Preserve local data and ask the user when inclusion is ambiguous. Recheck the final staged changes and message before committing.
+If an item appears to expose private data, hold the commit and report its category and a redacted location. Never silently alter a requested exact snapshot. Within the authorized scope, replace it with a relative path or placeholder, or leave the affected hunk out if the commit still works independently. Preserve local data and ask the user when inclusion is ambiguous. Recheck the final candidate and message before committing.
 
 ## REVERT Mode
 
@@ -149,9 +124,7 @@ The subject must describe the concrete functionality, behavior, defect, configur
 
 Write only the header by default. Add a body only when omitting it would hide essential behavior, motivation, impact, or migration information that the subject cannot express. File count, diff size, and logic complexity alone do not justify a body; omit it when uncertain.
 
-When a body is necessary, use `-` bullets. Every bullet must add information required to understand or use the commit and must not repeat the subject. Complex commits often need three to five bullets, but use only as many as necessary. Do not pad the list, enumerate files, or translate the diff line by line. Split the commit when essential information exceeds five bullets.
-
-Put each bullet on its own line with real newline characters. Never join bullets on one line or output literal `\n` or `\\n` escapes in place of newlines. Commit multiline messages with `git commit -F <file>`, not `git commit -m` with escaped strings.
+Use at most five `-` bullets, each on its own line with real newlines. Avoid escaped newlines, repetition, filler, file lists, or line-by-line diff summaries. Condense longer bodies. Split by independent intent only when the scope permits.
 
 For an explicit incompatible change, start the footer with `BREAKING CHANGE:` and explain the impact and migration. Use `Refs: <ID>` only when the user or project explicitly requires non-closing traceability. Add `Closes #<ID>` only when the user, branch name, diff, or context explicitly supplies an issue number and the commit closes that issue.
 
