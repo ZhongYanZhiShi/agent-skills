@@ -15,6 +15,7 @@ For review or advice, report findings without editing. For authorized implementa
 2. Separate required behavior from incidental implementation. State what the component and its container must preserve, including accessibility and interaction behavior, before choosing a change.
 3. For authorized implementation or fixes, choose the smallest scoped change that satisfies those requirements. In review mode, propose a change only when requested or needed to explain a finding. Prefer existing component APIs, variants, tokens, and composition patterns. Change a shared primitive only when its callers share the requirement; otherwise adapt the local usage.
 4. Verify the behavior under review or affected by the change in the rendered UI, including keyboard and pointer interaction, invalid and disabled states, target breakpoints, zoom, scrolling, clipping, overlays, and theming where relevant. Reuse existing checks; when non-trivial code changes, leave the smallest runnable check that catches the regression.
+   If the UI cannot run, separate static findings from observed results and list the specific interactions and conditions left unverified.
 
 ## Rules
 

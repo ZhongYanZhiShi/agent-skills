@@ -1,6 +1,6 @@
 ---
 name: shadcn-guidelines
-description: Use when implementing, styling, debugging, or reviewing shadcn/ui components and compositions. Applies to component contracts, interaction states, accessibility, layout constraints, clipping, scrolling, overlays, theming, and responsive behavior.
+description: 用于实现、调整样式、调试或评审 shadcn/ui 组件及其组合，涵盖组件契约、交互状态、无障碍、布局约束、裁切、滚动、浮层、主题和响应式行为。
 ---
 
 # Shadcn 使用规范
@@ -15,6 +15,7 @@ description: Use when implementing, styling, debugging, or reviewing shadcn/ui c
 2. 区分必须保留的行为和偶然存在的实现。选择改动前，先明确组件及其容器需要保留的行为，包括无障碍和交互要求。
 3. 对已授权的实现或修复，选择满足要求且影响范围最小的改动。审查模式只在用户要求或解释发现确有必要时提出修改建议。优先使用已有组件 API、变体、令牌和组合模式。只有调用方普遍存在同一需求时才修改共享基础组件，否则适配当前用法。
 4. 在真实渲染界面中验证正在审查或被改动影响的行为，包括键盘和指针交互、无效与禁用状态、目标断点、缩放、滚动、裁切、浮层和相关主题。复用项目已有检查；修改了非平凡代码时，留下能捕获回归的最小可运行检查。
+   若无法运行界面，分开说明静态发现与实测结果，列出具体未验证的交互和条件。
 
 ## 规则
 
