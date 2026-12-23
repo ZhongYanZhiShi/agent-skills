@@ -1,9 +1,6 @@
 ---
 name: codex-review
-description: >-
-  Review uncommitted changes, a Git branch diff or a commit with the local
-  Codex CLI. Use for standard, focused or adversarial code reviews and
-  independent second opinions on code changes.
+description: Use for read-only Git reviews of staged or uncommitted changes, a branch diff or a commit with the local Codex CLI, including focused reviews and second opinions.
 ---
 
 # Review code with Codex
@@ -15,10 +12,11 @@ Use the plugin's `codex-review` MCP tool. If you are already the Codex Collab wo
 | User request | Tool argument |
 | --- | --- |
 | Working tree, including staged, unstaged and untracked changes | `uncommitted: true` |
+| Staged changes only | `cwd` and `prompt` without scope flags, e.g. “Review only git diff --cached. Ignore unstaged and untracked changes. Report an empty index without widening the scope.” |
 | Branch diff | `base` with the verified target branch |
 | One commit | `commit` with the verified SHA |
 
-Use at most one scope. For a branch review, prefer the requested target or the PR base. Otherwise check the local remote HEAD with `git symbolic-ref --short refs/remotes/origin/HEAD` and verify the merge base with HEAD. If the intended target is ambiguous, clarify it. Never silently substitute the working tree for a missing branch.
+Use at most one scope. For staged-only reviews, verify findings against `git diff --cached`, including partial hunks. For a branch review, prefer the requested target or the PR base. Otherwise resolve `git rev-parse --abbrev-ref refs/remotes/origin/HEAD`. Check its exit status and verify the merge base with HEAD. Clarify an unavailable or ambiguous base. Never silently substitute the working tree.
 
 ## Choose the review
 

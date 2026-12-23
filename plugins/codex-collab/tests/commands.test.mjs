@@ -40,6 +40,18 @@ for (const [scope, value, expected] of [
   });
 }
 
+test("staged-only review preserves the custom scope without expanding to the working tree", async (t) => {
+  const { call, calls, root } = fixture(t);
+  const prompt = "Review only git diff --cached. If empty, stop.";
+  const result = await call("codex-review", { cwd: root, prompt });
+  assert.ok(!result.isError);
+  const [review] = calls().filter((entry) => entry.argv);
+  assert.equal(review.cwd, root);
+  assert.ok(review.argv.includes("read-only") && review.argv.includes("review"));
+  assert.ok(!review.argv.includes("--uncommitted"));
+  assert.ok(review.input.endsWith(prompt));
+});
+
 test("terminal failure overrides partial output, retries can recover", async (t) => {
   const { call } = fixture(t);
   for (const prompt of ["fail", "crash", "empty"]) {

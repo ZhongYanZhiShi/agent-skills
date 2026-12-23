@@ -1,6 +1,6 @@
 ---
 name: codex-review
-description: 使用本机 Codex CLI 审查未提交的改动、Git 分支差异或单个提交，适用于常规审查、专项审查、对抗式审查和独立复核。
+description: 使用本机 Codex CLI 只读审查暂存区、未提交改动、Git 分支差异或单个提交，适用于专项审查和独立复核。
 ---
 
 # 使用 Codex 审查代码
@@ -12,10 +12,11 @@ description: 使用本机 Codex CLI 审查未提交的改动、Git 分支差异�
 | 用户请求 | 工具参数 |
 | --- | --- |
 | 暂存、未暂存和未跟踪的改动 | `uncommitted: true` |
+| 仅暂存区 | 传 `cwd` 和 `prompt`，省略范围参数。例如“只审查 git diff --cached，忽略未暂存和未跟踪的内容。暂存区为空时如实报告，不扩大范围。” |
 | 分支差异 | 用 `base` 指定确认过的基准分支 |
 | 单个提交 | 用 `commit` 指定确认过的 SHA |
 
-每次最多指定一种范围。分支审查优先使用用户指定的目标或 PR 基准，否则通过 `git symbolic-ref --short refs/remotes/origin/HEAD` 检查本地记录的远端默认分支，核实与 HEAD 的合并基点。目标有歧义时先澄清，不擅自改为审查工作区。
+每次最多指定一种范围。仅审暂存区时，用 `git diff --cached` 核对发现，注意同一文件中只暂存了部分改动的情况。分支审查优先使用用户指定的目标或 PR 基准，否则通过 `git rev-parse --abbrev-ref refs/remotes/origin/HEAD` 读取本地记录的默认分支。检查命令是否成功，并核实与 HEAD 的合并基点。基准缺失或有歧义时先澄清，不擅自改为审查工作区。
 
 ## 选择方式
 

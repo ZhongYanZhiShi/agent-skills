@@ -6,6 +6,17 @@ import { blocksHostTool, denied, directNotice, requestsDirectEdits } from "./scr
 
 const workerTool = "codex-collab_codex";
 
+function skillDescription(header: string): string {
+  // Split at top-level fields so blank lines inside a folded description stay in it.
+  const field = header.split(/\n(?=\S)/).find((part) => part.startsWith("description:"));
+  let value = field?.slice("description:".length).trim() ?? "";
+  // shortcut: the bundled skills use plain or >- text. Use YAML for richer scalar styles.
+  if (value.startsWith('"')) value = JSON.parse(value);
+  else if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1).replace(/''/g, "'");
+  else value = value.replace(/^>-(?:\n|$)/, "");
+  return value.trim().replace(/\s+/g, " ");
+}
+
 export default Plugin.define({
   id: "codex-collab",
   async setup(ctx) {
@@ -43,7 +54,7 @@ export default Plugin.define({
       const source = (await readFile(path, "utf8")).replace(/\r\n/g, "\n");
       const end = source.indexOf("\n---\n", 4);
       if (end < 0) throw new Error(`Missing skill front matter: ${path}`);
-      const description = source.slice(4, end).split("description: >-")[1]?.trim().replace(/\s+/g, " ");
+      const description = skillDescription(source.slice(4, end));
       if (!description) throw new Error(`Missing skill description: ${path}`);
       return { id, name: id, description, path, content: source.slice(end + 5).trim() };
     }));

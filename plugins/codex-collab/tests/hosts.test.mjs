@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { bridge } from "./client.mjs";
 
 // Run as a host even when a worker is running the test suite.
@@ -67,6 +71,17 @@ test("OpenCode guides direct tool choice and uses the session's active project",
   };
   await plugin.setup(ctx);
   assert.deepEqual([...skills.keys()], ["codex-delegate", "codex-review"]);
+  assert.equal(skills.get("codex-delegate").description,
+    "Use by default for requested code changes, including bug fixes, features, refactors, tests and follow-up edits, " +
+    "even when Codex is not mentioned. Also use for explicit Codex collaboration. Exclude workers, direct-work " +
+    "requests and Git reviews (codex-review).");
+  assert.equal(skills.get("codex-review").description,
+    "Use for read-only Git reviews of staged or uncommitted changes, a branch diff or a commit with the local " +
+    "Codex CLI, including focused reviews and second opinions.");
+  for (const skill of skills.values()) {
+    const [, , body] = readFileSync(skill.path, "utf8").split(/^---\r?$/m);
+    assert.equal(skill.content, body.trim().replace(/\r\n/g, "\n"));
+  }
   assert.deepEqual(servers.get(plugin.id).command, ["node", bridge]);
   assert.equal(servers.get(plugin.id).codemode, false);
   const tool = "codex-collab_codex";
@@ -103,4 +118,27 @@ test("OpenCode guides direct tool choice and uses the session's active project",
   servers.set(plugin.id, { disabled: true });
   await plugin.setup(ctx);
   assert.deepEqual(servers.get(plugin.id), { disabled: true });
+
+  await t.test("OpenCode keeps folded paragraphs and excludes subsequent metadata", async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "collab-skills-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (const file of ["index.ts", "scripts/write-guard.mjs", "scripts/host-instructions.mjs", "rules/AGENTS.md"]) {
+      cpSync(new URL("../" + file, import.meta.url), join(root, file));
+    }
+    const { default: adapter } = await import(pathToFileURL(join(root, "index.ts")).href);
+    for (const [id, text] of [
+      ["codex-delegate", ">-\n  Delegate edits.\n\n  Exclude reviews."],
+      ["codex-review", '"Review changes."'],
+    ]) {
+      const dir = join(root, "skills", id);
+      mkdirSync(dir, { recursive: true });
+      const doc = `---\nname: ${id}\ndescription: ${text}\nmetadata:\n  version: 1\n---\nBody\n`;
+      writeFileSync(join(dir, "SKILL.md"), doc.replaceAll("\n", "\r\n"));
+    }
+    skills.clear();
+    await adapter.setup(ctx);
+    assert.equal(skills.get("codex-delegate").description, "Delegate edits. Exclude reviews.");
+    assert.equal(skills.get("codex-review").description, "Review changes.");
+    assert.equal(skills.get("codex-review").content, "Body");
+  });
 });
